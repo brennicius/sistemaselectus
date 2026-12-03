@@ -1032,19 +1032,23 @@ document.querySelectorAll('.ins-uso-trigger').forEach(el => {
       const pop = document.createElement('div');
       pop.style.cssText = `position:fixed;z-index:9999;background:#fff;border:1px solid #ced4da;
         border-radius:8px;box-shadow:0 4px 20px rgba(0,0,0,.18);min-width:280px;max-width:400px;
-        font-size:.82rem;overflow:hidden`;
+        font-size:.82rem;overflow:hidden;display:flex;flex-direction:column`;
 
       // Header
       const hdr = document.createElement('div');
       hdr.style.cssText = 'background:#1a3a5c;color:#fff;padding:7px 12px;font-weight:600;font-size:.85rem';
       hdr.innerHTML = '<i class="bi bi-journal-text me-2"></i>Usado em ' + fichas.length + ' ficha(s)';
+      hdr.style.flex = '0 0 auto';
       pop.appendChild(hdr);
+      const body = document.createElement('div');
+      body.style.cssText = 'overflow-y:auto;flex:1 1 auto';
+      pop.appendChild(body);
 
       if (fichas.length === 0) {
         const empty = document.createElement('div');
         empty.style.cssText = 'padding:12px;color:#6c757d;text-align:center';
         empty.textContent = 'Não está sendo usado em nenhuma ficha.';
-        pop.appendChild(empty);
+        body.appendChild(empty);
       } else {
         fichas.forEach((f, i) => {
           const row = document.createElement('div');
@@ -1059,13 +1063,14 @@ document.querySelectorAll('.ins-uso-trigger').forEach(el => {
           right.textContent = f.quantidade.toFixed(f.quantidade % 1 === 0 ? 0 : 1) + ' ' + f.unidade;
           row.appendChild(left);
           row.appendChild(right);
-          pop.appendChild(row);
+          body.appendChild(row);
         });
       }
 
-      // Position
+      // Position: sempre abaixo do nome; se faltar espaço, a lista rola
       const rect = trigger.getBoundingClientRect();
       pop.style.top  = (rect.bottom + 6) + 'px';
+      pop.style.maxHeight = Math.max(180, window.innerHeight - rect.bottom - 16) + 'px';
       pop.style.left = rect.left + 'px';
       document.body.appendChild(pop);
       usoPopover = pop;
@@ -1077,7 +1082,6 @@ document.querySelectorAll('.ins-uso-trigger').forEach(el => {
       // Adjust if off-screen
       const pr = pop.getBoundingClientRect();
       if (pr.right > window.innerWidth - 8) pop.style.left = (window.innerWidth - pr.width - 8) + 'px';
-      if (pr.bottom > window.innerHeight - 8) pop.style.top = (rect.top - pr.height - 6) + 'px';
     }
 
     if (usoCache[id] !== undefined) {
