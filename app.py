@@ -60,6 +60,7 @@ CATEGORIAS = [
     ('Poke',           'bg-info text-dark'),
     ('Saladas +P',     'bg-teal'),
     ('Pratos',         'bg-orange'),
+    ('Pratos Premium', 'bg-danger'),
 ]
 
 def _to_br(value, decimals):
