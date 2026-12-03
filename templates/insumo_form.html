@@ -81,11 +81,21 @@
         </div>
         <div class="col-sm-5">
           <label class="form-label fw-semibold">Qtd. mínima de compra</label>
-          <input type="number" name="qtd_minima_compra" class="form-control"
-                 step="0.001" min="0"
-                 value="{{ ('%g'|format(ins.qtd_minima_compra)) if ins and ins.qtd_minima_compra else '' }}"
-                 placeholder="sem mínimo">
-          <div class="form-text">Na unidade de compra (ex: 9 = caixa de 9 kg). Vazio = sem mínimo</div>
+          {% set _um = (ins.unid_minima_compra or ins.unidade_compra or 'kg') if ins else 'kg' %}
+          {% set _uopts = ['kg','g','L','ml','un','cx','pct','fd','rolo','balde','galão'] %}
+          <div class="input-group">
+            <input type="number" name="qtd_minima_compra" class="form-control"
+                   step="0.001" min="0"
+                   value="{{ ('%g'|format(ins.qtd_minima_compra)) if ins and ins.qtd_minima_compra else '' }}"
+                   placeholder="sem mínimo">
+            <select name="unid_minima_compra" class="form-select" style="max-width:95px">
+              {% if _um not in _uopts %}<option value="{{ _um }}" selected>{{ _um }}</option>{% endif %}
+              {% for u in _uopts %}
+              <option value="{{ u }}"{{ ' selected' if u == _um else '' }}>{{ u }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div class="form-text">Ex: 9 kg (caixa do patinho), 500 g, 2 cx. Vazio = sem mínimo</div>
         </div>
       </div>
 
