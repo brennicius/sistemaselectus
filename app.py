@@ -167,7 +167,8 @@ def init_db():
                 'fornecedor TEXT',
                 "status_revisao_fp TEXT DEFAULT 'nao_revisado'",
                 'estoque_atual REAL DEFAULT 0',
-                'estoque_minimo REAL DEFAULT 0']:
+                'estoque_minimo REAL DEFAULT 0',
+                'qtd_minima_compra REAL']:
         try:
             db.execute(f'ALTER TABLE insumos ADD COLUMN {col}')
         except Exception:
@@ -639,6 +640,9 @@ def _parse_insumo_form(d):
     else:
         aproveitamento = 100.0
 
+    qmin_str = (d.get('qtd_minima_compra') or '').strip().replace(',', '.')
+    qtd_min = float(qmin_str) if qmin_str and float(qmin_str) > 0 else None
+
     user_fator = float(d.get('fator_conversao') or 0)
     if qtd_emb and unid_emb:
         cf = conv_factor(unid_emb, uu)
@@ -647,7 +651,7 @@ def _parse_insumo_form(d):
     else:
         fator = user_fator if user_fator > 0 else 1
 
-    return nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria
+    return nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria, qtd_min
 
 @app.route('/insumos/conversao', methods=['POST'])
 def insumo_conv_preview():
@@ -673,13 +677,14 @@ def _get_produtos_para_vincular():
 @app.route('/insumos/novo', methods=['GET','POST'])
 def insumo_novo():
     if request.method == 'POST':
-        nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria = _parse_insumo_form(request.form)
+        nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria, qtd_min = _parse_insumo_form(request.form)
         db = get_db()
         db.execute('''INSERT INTO insumos
                       (nome,unidade_compra,preco_compra,unidade_uso,fator_conversao,
-                       qtd_por_embalagem,unid_embalagem,produto_vinculado_id,fornecedor,aproveitamento,categoria)
-                      VALUES(?,?,?,?,?,?,?,?,?,?,?)''',
-                   (nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria))
+                       qtd_por_embalagem,unid_embalagem,produto_vinculado_id,fornecedor,aproveitamento,categoria,
+                       qtd_minima_compra)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)''',
+                   (nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria, qtd_min))
         db.commit(); db.close()
         flash(f'Insumo "{nome}" cadastrado.', 'success')
         return redirect(url_for('insumos_lista'))
@@ -691,15 +696,16 @@ def insumo_editar(id):
     db = get_db()
     ins = db.execute('SELECT * FROM insumos WHERE id=?', (id,)).fetchone()
     if request.method == 'POST':
-        nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria = _parse_insumo_form(request.form)
+        nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria, qtd_min = _parse_insumo_form(request.form)
         preco_antigo = ins['preco_compra']
         fator_antigo = ins['fator_conversao'] or 1
         db.execute('''UPDATE insumos
                       SET nome=?,unidade_compra=?,preco_compra=?,unidade_uso=?,
                           fator_conversao=?,qtd_por_embalagem=?,unid_embalagem=?,
-                          produto_vinculado_id=?,fornecedor=?,aproveitamento=?,categoria=?
+                          produto_vinculado_id=?,fornecedor=?,aproveitamento=?,categoria=?,
+                          qtd_minima_compra=?
                       WHERE id=?''',
-                   (nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria, id))
+                   (nome, uc, preco, uu, fator, qtd_emb, unid_emb, vinc, fornecedor, aproveitamento, categoria, qtd_min, id))
         unit_ant = (preco_antigo or 0) / fator_antigo
         unit_novo = (preco or 0) / (fator or 1)
         if round(unit_ant, 6) != round(unit_novo, 6):

@@ -79,6 +79,14 @@
                  placeholder="0,0000">
           <div class="form-text">Por 1 unidade de compra</div>
         </div>
+        <div class="col-sm-5">
+          <label class="form-label fw-semibold">Qtd. mínima de compra</label>
+          <input type="number" name="qtd_minima_compra" class="form-control"
+                 step="0.001" min="0"
+                 value="{{ ('%g'|format(ins.qtd_minima_compra)) if ins and ins.qtd_minima_compra else '' }}"
+                 placeholder="sem mínimo">
+          <div class="form-text">Na unidade de compra (ex: 9 = caixa de 9 kg). Vazio = sem mínimo</div>
+        </div>
       </div>
 
       <!-- Conversão de embalagem -->
