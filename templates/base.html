@@ -162,7 +162,7 @@
       <span><i class="bi bi-cart3 me-2"></i>Lançamento de Pedidos</span>
       {% if n_pedidos_abertos > 0 %}<span class="badge bg-warning text-dark">{{ n_pedidos_abertos }}</span>{% endif %}
     </a>
-    {% set estoque_open = request.endpoint in ('alertas', 'estoque_pdv', 'estoque_consolidado', 'estoque_semana', 'estoque_reposicao') %}
+    {% set estoque_open = request.endpoint in ('alertas', 'estoque_cozinha', 'estoque_central_pagina', 'estoque_pdv', 'estoque_consolidado', 'estoque_semana', 'estoque_reposicao') %}
     {% set revenda_open = request.endpoint in ('estoque_pdv', 'estoque_consolidado', 'estoque_semana', 'estoque_reposicao') %}
     <button class="sidebar-group-toggle d-flex align-items-center justify-content-between w-100"
             type="button"
@@ -178,6 +178,12 @@
         <span><i class="bi bi-box-seam me-2"></i>Insumos</span>
         {% if n_alertas > 0 %}<span class="badge bg-danger">{{ n_alertas }}</span>{% endif %}
       </a>
+      <a href="{{ url_for('estoque_cozinha') }}"
+         class="sidebar-sub {{ 'active' if request.endpoint == 'estoque_cozinha' }}"
+         style="padding-left:2.5rem"><i class="bi bi-house me-2"></i>Cozinha</a>
+      <a href="{{ url_for('estoque_central_pagina') }}"
+         class="sidebar-sub {{ 'active' if request.endpoint == 'estoque_central_pagina' }}"
+         style="padding-left:2.5rem"><i class="bi bi-building me-2"></i>Central</a>
       <button class="sidebar-sub sidebar-group-toggle d-flex align-items-center justify-content-between w-100"
               type="button" style="background:none;border:none;padding-left:1.5rem"
               data-bs-toggle="collapse" data-bs-target="#sub-revenda"

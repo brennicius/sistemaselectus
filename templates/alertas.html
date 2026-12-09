@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Estoque{% endblock %}
+{% block title %}Estoque{% if local %} · {{ local|capitalize }}{% endif %}{% endblock %}
 {% block content %}
 <style>
   .estoque-row input { width: 90px; text-align: right; }
@@ -43,8 +43,16 @@
 </style>
 
 <div class="page-header">
+  {% if local == 'cozinha' %}
+  <h1><i class="bi bi-house me-2"></i>Estoque · Cozinha</h1>
+  <p>Insumos guardados na cozinha — atualize o saldo e clique no disquete para salvar</p>
+  {% elif local == 'central' %}
+  <h1><i class="bi bi-building me-2"></i>Estoque · Central</h1>
+  <p>Insumos guardados na central — atualize o saldo e clique no disquete para salvar</p>
+  {% else %}
   <h1><i class="bi bi-archive me-2"></i>Estoque</h1>
-  <p>Estoque atual de todos os insumos — edite o valor e clique no disquete para salvar</p>
+  <p>Estoque atual de todos os insumos — edite o valor e clique no disquete para salvar. Defina na coluna <strong>Local</strong> onde cada insumo fica (Cozinha, Central ou Ambos).</p>
+  {% endif %}
 </div>
 
 <div class="mb-2 d-flex align-items-center gap-2">
@@ -63,15 +71,21 @@
   <button type="button" class="btn btn-sm btn-outline-secondary sort-btn active" data-col="nome" data-asc="1">
     <i class="bi bi-sort-alpha-down me-1"></i>Nome
   </button>
+  {% if local != 'central' %}
   <button type="button" class="btn btn-sm btn-outline-secondary sort-btn" data-col="cozinha" data-asc="0">
     <i class="bi bi-sort-numeric-down me-1"></i>Cozinha
   </button>
+  {% endif %}
+  {% if local != 'cozinha' %}
   <button type="button" class="btn btn-sm btn-outline-secondary sort-btn" data-col="central" data-asc="0">
     <i class="bi bi-sort-numeric-down me-1"></i>Central
   </button>
+  {% endif %}
+  {% if not local %}
   <button type="button" class="btn btn-sm btn-outline-secondary sort-btn" data-col="total" data-asc="0">
     <i class="bi bi-sort-numeric-down me-1"></i>Total
   </button>
+  {% endif %}
   <button type="button" class="btn btn-sm btn-outline-secondary sort-btn" data-col="minimo" data-asc="0">
     <i class="bi bi-sort-numeric-down me-1"></i>Estoque Mínimo
   </button>
@@ -94,21 +108,28 @@
           <th rowspan="2" class="text-end align-middle" data-col="minimo" style="cursor:pointer;user-select:none">
             Est. Mínimo <i class="bi bi-arrow-down-up text-muted ms-1"></i>
           </th>
+          {% if local != 'central' %}
           <th class="text-center col-cozinha" style="min-width:160px">
             <i class="bi bi-house me-1"></i>Cozinha
           </th>
+          {% endif %}
+          {% if local != 'cozinha' %}
           <th class="text-center col-central" style="min-width:160px">
             <i class="bi bi-building me-1"></i>Central
           </th>
+          {% endif %}
+          {% if not local %}
           <th class="text-center" style="background:#4a235a;color:#fff;min-width:110px">
             <i class="bi bi-sigma me-1"></i>Total
           </th>
+          <th rowspan="2" class="text-center align-middle" style="min-width:110px">Local</th>
+          {% endif %}
           <th rowspan="2" class="text-center align-middle">Status</th>
         </tr>
         <tr>
-          <th class="text-center col-cozinha small fw-normal" style="font-size:.75rem">estoque_atual</th>
-          <th class="text-center col-central small fw-normal" style="font-size:.75rem">estoque_central</th>
-          <th class="text-center small fw-normal" style="font-size:.75rem;background:#4a235a;color:#fff">cozinha + central</th>
+          {% if local != 'central' %}<th class="text-center col-cozinha small fw-normal" style="font-size:.75rem">estoque_atual</th>{% endif %}
+          {% if local != 'cozinha' %}<th class="text-center col-central small fw-normal" style="font-size:.75rem">estoque_central</th>{% endif %}
+          {% if not local %}<th class="text-center small fw-normal" style="font-size:.75rem;background:#4a235a;color:#fff">cozinha + central</th>{% endif %}
         </tr>
       </thead>
       <tbody>
@@ -116,11 +137,12 @@
         {% set cozinha = ins.estoque_atual or 0 %}
         {% set central = ins.estoque_central or 0 %}
         {% set minimo = ins.estoque_minimo or 0 %}
+        {% set base_est = cozinha if local == 'cozinha' else (central if local == 'central' else cozinha + central) %}
         {% if minimo == 0 %}
           {% set status = 'sem_minimo' %}
-        {% elif cozinha + central == 0 %}
+        {% elif base_est == 0 %}
           {% set status = 'zerado' %}
-        {% elif cozinha + central < minimo %}
+        {% elif base_est < minimo %}
           {% set status = 'baixo' %}
         {% else %}
           {% set status = 'ok' %}
@@ -146,6 +168,7 @@
           </td>
 
           {# Cozinha #}
+          {% if local != 'central' %}
           {% set fator = ins.qtd_por_embalagem or 1 %}
           <td class="text-end" style="background:rgba(26,58,92,.05)">
             <div class="d-flex justify-content-end align-items-center gap-1 estoque-row"
@@ -169,7 +192,9 @@
             </div>
           </td>
 
+          {% endif %}
           {# Central #}
+          {% if local != 'cozinha' %}
           <td class="text-end" style="background:rgba(55,86,35,.05)">
             <div class="d-flex justify-content-end align-items-center gap-1 estoque-row"
                  data-id="{{ ins.id }}" data-endpoint="/insumos/{{ ins.id }}/estoque_central"
@@ -192,7 +217,9 @@
             </div>
           </td>
 
+          {% endif %}
           {# Total #}
+          {% if not local %}
           <td class="text-end font-monospace fw-semibold" style="background:rgba(74,35,90,.06)" id="total-{{ ins.id }}">
             {% if total_est > 0 %}
               <span style="color:#7c3aed">{{ total_est|num_br(2) }} <span class="fw-normal" style="font-size:.72rem;color:#9d71d4">{{ ins.unidade_uso }}</span></span>
@@ -200,6 +227,14 @@
               <span class="text-muted">0,00 <span style="font-size:.72rem">{{ ins.unidade_uso }}</span></span>
             {% endif %}
           </td>
+          <td class="text-center">
+            <select class="form-select form-select-sm local-sel" data-id="{{ ins.id }}" style="font-size:.78rem">
+              {% for l in ['Cozinha','Central','Ambos'] %}
+              <option value="{{ l }}"{{ ' selected' if (ins.local_estoque or 'Cozinha') == l }}>{{ l }}</option>
+              {% endfor %}
+            </select>
+          </td>
+          {% endif %}
 
           <td class="text-center">
             {% if status == 'sem_minimo' %}
@@ -223,7 +258,7 @@
   <i class="bi bi-info-circle me-1"></i>
   Edite o valor e clique em <i class="bi bi-floppy"></i> para salvar.
   &nbsp;·&nbsp; Botão <span style="color:#fd7e14;font-weight:600">laranja</span> = alteração não salva.
-  &nbsp;·&nbsp; Status calculado sobre <strong>Cozinha + Central</strong> vs. mínimo.
+  &nbsp;·&nbsp; Status calculado sobre {% if local == 'cozinha' %}o estoque da <strong>Cozinha</strong>{% elif local == 'central' %}o estoque da <strong>Central</strong>{% else %}<strong>Cozinha + Central</strong>{% endif %} vs. mínimo.
 </div>
 
 <!-- Tooltip fichas técnicas -->
@@ -369,6 +404,19 @@ document.querySelectorAll('.btn-save').forEach(btn => {
         this.classList.remove('saved');
         this.querySelector('i').className = 'bi bi-floppy';
       }, 1800);
+    });
+  });
+});
+
+// ── Local do insumo (Cozinha / Central / Ambos) ──
+document.querySelectorAll('.local-sel').forEach(sel => {
+  sel.addEventListener('change', function() {
+    fetch('/insumos/' + this.dataset.id + '/local', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({ local: this.value })
+    }).then(r => r.json()).then(d => {
+      this.style.borderColor = d.ok ? '#198754' : '#dc3545';
+      setTimeout(() => this.style.borderColor = '', 1500);
     });
   });
 });

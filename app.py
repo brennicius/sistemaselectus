@@ -336,6 +336,13 @@ def init_db():
         db.execute('ALTER TABLE insumos ADD COLUMN cat1 TEXT')
     except Exception:
         pass
+    # Local padrao do insumo no estoque: Cozinha, Central ou Ambos (sugestao inicial pelo saldo atual)
+    try:
+        db.execute('ALTER TABLE insumos ADD COLUMN local_estoque TEXT')
+    except Exception:
+        pass
+    db.execute("UPDATE insumos SET local_estoque = CASE WHEN COALESCE(estoque_central,0) > 0 AND COALESCE(estoque_atual,0) > 0 THEN 'Ambos' WHEN COALESCE(estoque_central,0) > 0 THEN 'Central' ELSE 'Cozinha' END WHERE local_estoque IS NULL OR local_estoque = ''")
+    db.commit()
     try:
         db.execute("ALTER TABLE registros_producao ADD COLUMN tipo TEXT DEFAULT 'pereciveis'")
     except Exception:
@@ -3171,15 +3178,42 @@ def estoque_semana(pdv):
                            base_date=_BASE_INVENTARIO)
 
 
+LOCAIS_ESTOQUE = ('Cozinha', 'Central', 'Ambos')
+
+
+@app.route('/estoque/cozinha', endpoint='estoque_cozinha')
+def estoque_cozinha():
+    return alertas(local='cozinha')
+
+
+@app.route('/estoque/central', endpoint='estoque_central_pagina')
+def estoque_central_pagina():
+    return alertas(local='central')
+
+
+@app.route('/insumos/<int:id>/local', methods=['POST'])
+def insumo_local(id):
+    loc = (request.json or {}).get('local')
+    if loc not in LOCAIS_ESTOQUE:
+        return jsonify({'ok': False, 'erro': 'Local inválido'}), 400
+    db = get_db()
+    db.execute('UPDATE insumos SET local_estoque=? WHERE id=?', (loc, id))
+    db.commit(); db.close()
+    return jsonify({'ok': True})
+
+
 @app.route('/alertas')
-def alertas():
+def alertas(local=None):
     db = get_db()
     insumos = db.execute('''
         SELECT id, nome, unidade_uso, unidade_compra, qtd_por_embalagem,
-               estoque_atual, estoque_central, estoque_minimo, fornecedor
+               estoque_atual, estoque_central, estoque_minimo, fornecedor, local_estoque
         FROM insumos
         ORDER BY nome COLLATE NOCASE
     ''').fetchall()
+    if local:
+        alvo = local.capitalize()
+        insumos = [i for i in insumos if (i['local_estoque'] or 'Cozinha') in (alvo, 'Ambos')]
     rows_f = db.execute('''
         SELECT ft.insumo_id, p.nome
         FROM ficha_tecnica ft
@@ -3190,7 +3224,7 @@ def alertas():
     for r in rows_f:
         fichas_map.setdefault(r['insumo_id'], []).append(r['nome'])
     db.close()
-    return render_template('alertas.html', insumos=insumos, fichas_map=fichas_map)
+    return render_template('alertas.html', insumos=insumos, fichas_map=fichas_map, local=local)
 
 def count_alertas():
     try:
