@@ -64,6 +64,16 @@
     <option value="ok">OK</option>
     <option value="sem_minimo">Sem mínimo</option>
   </select>
+  {% if not local %}
+  <select id="filtro-revisao" class="form-select form-select-sm" style="max-width:190px">
+    <option value="">Local: todos</option>
+    <option value="0">Local não revisado</option>
+    <option value="1">Local revisado</option>
+  </select>
+  <span class="badge bg-light text-dark border" style="font-size:.8rem">
+    <i class="bi bi-check2-circle text-success me-1"></i><span id="cont-revisados">{{ insumos|selectattr('local_revisado_em')|list|length }}</span> de {{ insumos|length }} revisados
+  </span>
+  {% endif %}
 </div>
 
 <div class="mb-2 d-flex align-items-center gap-2 flex-wrap">
@@ -148,7 +158,7 @@
           {% set status = 'ok' %}
         {% endif %}
         {% set total_est = cozinha + central %}
-        <tr data-nome="{{ ins.nome|lower }}" data-status="{{ status }}"
+        <tr data-nome="{{ ins.nome|lower }}" data-status="{{ status }}" data-revisado="{{ '1' if ins.local_revisado_em else '0' }}"
             data-cozinha="{{ cozinha }}" data-central="{{ central }}" data-total="{{ total_est }}" data-minimo="{{ minimo }}"
             class="{{ 'alerta-baixo' if status == 'baixo' else ('alerta-zero' if status == 'zerado' else '') }}">
           <td class="fw-semibold" {% if fichas_map.get(ins.id) %}data-fichas='{{ fichas_map.get(ins.id)|tojson }}'{% endif %}>
@@ -228,11 +238,17 @@
             {% endif %}
           </td>
           <td class="text-center">
-            <select class="form-select form-select-sm local-sel" data-id="{{ ins.id }}" style="font-size:.78rem">
-              {% for l in ['Cozinha','Central','Ambos'] %}
-              <option value="{{ l }}"{{ ' selected' if (ins.local_estoque or 'Cozinha') == l }}>{{ l }}</option>
-              {% endfor %}
-            </select>
+            <div class="d-flex align-items-center gap-1">
+              <select class="form-select form-select-sm local-sel" data-id="{{ ins.id }}" style="font-size:.78rem;min-width:95px">
+                {% for l in ['Cozinha','Central','Ambos'] %}
+                <option value="{{ l }}"{{ ' selected' if (ins.local_estoque or 'Cozinha') == l }}>{{ l }}</option>
+                {% endfor %}
+              </select>
+              <button type="button" class="btn btn-sm local-rev {{ 'btn-success' if ins.local_revisado_em else 'btn-outline-secondary' }}"
+                      title="{{ 'Revisado em ' ~ ins.local_revisado_em[8:10] ~ '/' ~ ins.local_revisado_em[5:7] ~ ' — clique para desmarcar' if ins.local_revisado_em else 'Marcar como revisado' }}">
+                <i class="bi bi-check-lg"></i>
+              </button>
+            </div>
           </td>
           {% endif %}
 
@@ -332,11 +348,14 @@ function applyFilters() {
   document.querySelectorAll('#tabela-estoque tbody tr').forEach(tr => {
     const okNome   = !q || norm(tr.dataset.nome).includes(q);
     const okStatus = !f  || tr.dataset.status === f;
-    tr.style.display = (okNome && okStatus) ? '' : 'none';
+    const rev      = document.getElementById('filtro-revisao')?.value || '';
+    const okRev    = !rev || tr.dataset.revisado === rev;
+    tr.style.display = (okNome && okStatus && okRev) ? '' : 'none';
   });
 }
 buscaEl.addEventListener('input', applyFilters);
 filtroEl.addEventListener('change', applyFilters);
+document.getElementById('filtro-revisao')?.addEventListener('change', applyFilters);
 
 // Dirty state
 document.querySelectorAll('.estoque-input').forEach(input => {
@@ -408,16 +427,30 @@ document.querySelectorAll('.btn-save').forEach(btn => {
   });
 });
 
-// ── Local do insumo (Cozinha / Central / Ambos) ──
+// ── Local do insumo (Cozinha / Central / Ambos) + marca de revisado ──
+function salvarLocal(tr, revisado) {
+  const sel = tr.querySelector('.local-sel');
+  const btn = tr.querySelector('.local-rev');
+  fetch('/insumos/' + sel.dataset.id + '/local', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({ local: sel.value, revisado: revisado })
+  }).then(r => r.json()).then(d => {
+    if (!d.ok) throw new Error();
+    tr.dataset.revisado = revisado ? '1' : '0';
+    btn.classList.toggle('btn-success', revisado);
+    btn.classList.toggle('btn-outline-secondary', !revisado);
+    btn.title = revisado ? 'Revisado — clique para desmarcar' : 'Marcar como revisado';
+    document.getElementById('cont-revisados').textContent =
+      document.querySelectorAll('#tabela-estoque tbody tr[data-revisado="1"]').length;
+  }).catch(() => { sel.style.borderColor = '#dc3545'; alert('Não foi possível salvar. Atualize a página e tente de novo.'); });
+}
 document.querySelectorAll('.local-sel').forEach(sel => {
-  sel.addEventListener('change', function() {
-    fetch('/insumos/' + this.dataset.id + '/local', {
-      method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({ local: this.value })
-    }).then(r => r.json()).then(d => {
-      this.style.borderColor = d.ok ? '#198754' : '#dc3545';
-      setTimeout(() => this.style.borderColor = '', 1500);
-    });
+  sel.addEventListener('change', function() { salvarLocal(this.closest('tr'), true); });
+});
+document.querySelectorAll('.local-rev').forEach(btn => {
+  btn.addEventListener('click', function() {
+    const tr = this.closest('tr');
+    salvarLocal(tr, tr.dataset.revisado !== '1');
   });
 });
 

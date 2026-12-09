@@ -341,6 +341,11 @@ def init_db():
         db.execute('ALTER TABLE insumos ADD COLUMN local_estoque TEXT')
     except Exception:
         pass
+    # Data em que o Local do insumo foi revisado por alguem (vazio = ainda nao revisado)
+    try:
+        db.execute('ALTER TABLE insumos ADD COLUMN local_revisado_em TEXT')
+    except Exception:
+        pass
     db.execute("UPDATE insumos SET local_estoque = CASE WHEN COALESCE(estoque_central,0) > 0 AND COALESCE(estoque_atual,0) > 0 THEN 'Ambos' WHEN COALESCE(estoque_central,0) > 0 THEN 'Central' ELSE 'Cozinha' END WHERE local_estoque IS NULL OR local_estoque = ''")
     db.commit()
     try:
@@ -3193,13 +3198,18 @@ def estoque_central_pagina():
 
 @app.route('/insumos/<int:id>/local', methods=['POST'])
 def insumo_local(id):
-    loc = (request.json or {}).get('local')
+    dados = request.json or {}
+    loc = dados.get('local')
     if loc not in LOCAIS_ESTOQUE:
         return jsonify({'ok': False, 'erro': 'Local inválido'}), 400
+    revisado = dados.get('revisado', True)
     db = get_db()
-    db.execute('UPDATE insumos SET local_estoque=? WHERE id=?', (loc, id))
+    db.execute('''UPDATE insumos SET local_estoque=?,
+                  local_revisado_em = CASE WHEN ? THEN datetime("now","-3 hours") ELSE NULL END
+                  WHERE id=?''', (loc, 1 if revisado else 0, id))
+    row = db.execute('SELECT local_revisado_em FROM insumos WHERE id=?', (id,)).fetchone()
     db.commit(); db.close()
-    return jsonify({'ok': True})
+    return jsonify({'ok': True, 'revisado_em': row['local_revisado_em'] if row else None})
 
 
 @app.route('/alertas')
@@ -3207,7 +3217,8 @@ def alertas(local=None):
     db = get_db()
     insumos = db.execute('''
         SELECT id, nome, unidade_uso, unidade_compra, qtd_por_embalagem,
-               estoque_atual, estoque_central, estoque_minimo, fornecedor, local_estoque
+               estoque_atual, estoque_central, estoque_minimo, fornecedor, local_estoque,
+               local_revisado_em
         FROM insumos
         ORDER BY nome COLLATE NOCASE
     ''').fetchall()
