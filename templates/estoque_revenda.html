@@ -17,25 +17,20 @@
   .cat-body.open { display: block; }
   tr.hidden-row { display: none; }
   .estoque-input { width: 75px; }
+  .forn-input { width: 150px; }
+  .preco-input { width: 80px; }
 </style>
 
 <div class="page-header d-flex justify-content-between align-items-center flex-wrap gap-2">
   <div>
     <h1><i class="bi bi-shop me-2"></i>Estoque {{ pdv_label }}</h1>
-    <p class="mb-0">{{ itens | length }} itens em {{ cats | length }} categorias.</p>
+    {% set n_inativos = itens | rejectattr('ativo') | list | length %}
+    <p class="mb-0">{{ (itens | length) - n_inativos }} itens em {{ cats | length }} categorias{% if n_inativos %} · {{ n_inativos }} inativo{{ 's' if n_inativos > 1 }}{% endif %}.</p>
   </div>
   <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modalAdd">
     <i class="bi bi-plus-lg me-1"></i>Novo Produto
   </button>
 </div>
-
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% for c, msg in messages %}
-    <div class="alert alert-{{ c }} py-2 small alert-dismissible fade show">
-      {{ msg }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button>
-    </div>
-  {% endfor %}
-{% endwith %}
 
 {# ── Filtro ── #}
 <div class="card shadow-sm mb-3">
@@ -61,6 +56,7 @@
           <option value="">Todos</option>
           <option value="baixo">Estoque Baixo</option>
           <option value="ok">OK</option>
+          {% if pdv_label == 'Central' %}<option value="inativo">Inativos</option>{% endif %}
         </select>
       </div>
       <div class="col-auto">
@@ -82,14 +78,14 @@
 {% set cat_itens = itens_por_cat[cat] %}
 {% set n_baixo = cat_itens | selectattr('_baixo') | list | length %}
 {% set ns = namespace(total=0) %}
-{% for item in cat_itens %}{% set ns.total = ns.total + (item.estoque_atual or 0) %}{% endfor %}
+{% for item in cat_itens if item.ativo %}{% set ns.total = ns.total + (item.estoque_atual or 0) %}{% endfor %}
 
 <div class="mb-2 cat-block" data-cat="{{ cat }}">
   <div class="cat-header open" onclick="toggleCat(this)">
     <span>
       <i class="bi bi-tag me-2"></i>
       <strong>{{ cat }}</strong>
-      <span class="badge bg-secondary ms-2" style="font-size:.7rem">{{ cat_itens | length }} itens</span>
+      <span class="badge bg-secondary ms-2" style="font-size:.7rem">{{ cat_itens | selectattr('ativo') | list | length }} itens</span>
       <span class="badge ms-1" style="font-size:.7rem;background:#0d6efd">{{ ns.total | int }} em estoque</span>
       {% if n_baixo > 0 %}
         <span class="badge bg-danger ms-1" style="font-size:.7rem">{{ n_baixo }} baixo{{ 's' if n_baixo > 1 }}</span>
@@ -102,17 +98,44 @@
       <thead class="table-light">
         <tr>
           <th>Produto</th>
+          {% if pdv_label == 'Central' %}
+          <th style="width:160px">Fornecedor</th>
+          <th class="text-center" style="width:170px">Preço (R$)</th>
+          {% endif %}
           <th class="text-center" style="width:100px">Estoque Atual</th>
           <th class="text-center" style="width:90px">Mín.</th>
           <th class="text-center" style="width:70px">Status</th>
-          <th style="width:50px"></th>
+          <th style="width:{{ '80px' if pdv_label == 'Central' else '50px' }}"></th>
         </tr>
       </thead>
       <tbody>
         {% for item in cat_itens %}
         <tr data-nome="{{ item.nome | lower }}" data-cat="{{ item.categoria | lower }}"
-            data-baixo="{{ '1' if item._baixo else '0' }}">
+            data-baixo="{{ '1' if item._baixo else '0' }}"
+            data-ativo="{{ '1' if item.ativo else '0' }}"{% if not item.ativo %} class="table-secondary text-muted"{% endif %}>
           <td class="fw-semibold small">{{ item.nome }}</td>
+          {% if pdv_label == 'Central' %}
+          <td>
+            <input type="text" name="fornecedor" form="preco{{ item.id }}" value="{{ item.fornecedor or '' }}"
+                   list="lista_forn" class="form-control form-control-sm forn-input" title="Fornecedor">
+          </td>
+          <td>
+            <form method="POST" id="preco{{ item.id }}" class="d-flex gap-1 justify-content-center align-items-center">
+              <input type="hidden" name="acao" value="atualizar_preco">
+              <input type="hidden" name="id" value="{{ item.id }}">
+              <input type="text" inputmode="decimal" name="preco"
+                     value="{{ ('%.2f' % item.preco).replace('.', ',') if item.preco else '' }}"
+                     class="form-control form-control-sm text-end preco-input" title="Preço de custo">
+              <button type="submit" class="btn btn-sm btn-outline-primary py-0 px-1" title="Salvar preço e fornecedor">
+                <i class="bi bi-floppy" style="font-size:.7rem"></i>
+              </button>
+              <button type="button" class="btn btn-sm btn-outline-secondary py-0 px-1" title="Histórico de preços"
+                      onclick="verHistorico({{ item.id }})">
+                <i class="bi bi-clock-history" style="font-size:.7rem"></i>
+              </button>
+            </form>
+          </td>
+          {% endif %}
           <td>
             <form method="POST" class="d-flex gap-1 justify-content-center align-items-center">
               <input type="hidden" name="acao" value="atualizar">
@@ -136,13 +159,25 @@
             </form>
           </td>
           <td class="text-center">
-            {% if item._baixo %}
+            {% if not item.ativo %}
+              <span class="badge bg-secondary" style="font-size:.65rem">Inativo</span>
+            {% elif item._baixo %}
               <span class="badge bg-danger" style="font-size:.65rem">Baixo</span>
             {% else %}
               <span class="badge bg-success" style="font-size:.65rem">OK</span>
             {% endif %}
           </td>
-          <td class="text-end">
+          <td class="text-end text-nowrap">
+            {% if pdv_label == 'Central' %}
+            <form method="POST" class="d-inline">
+              <input type="hidden" name="acao" value="alternar_ativo">
+              <input type="hidden" name="id" value="{{ item.id }}">
+              <button type="submit" class="btn btn-sm py-0 px-1 {{ 'btn-outline-success' if item.ativo else 'btn-secondary' }}"
+                      title="{{ 'Ativo: clique para desativar' if item.ativo else 'Inativo: clique para reativar' }}">
+                <i class="bi {{ 'bi-toggle-on' if item.ativo else 'bi-toggle-off' }}" style="font-size:.8rem"></i>
+              </button>
+            </form>
+            {% endif %}
             <form method="POST" class="d-inline" onsubmit="return confirm('Excluir?')">
               <input type="hidden" name="acao" value="excluir">
               <input type="hidden" name="id" value="{{ item.id }}">
@@ -158,6 +193,31 @@
   </div>
 </div>
 {% endfor %}
+{% endif %}
+
+{% if pdv_label == 'Central' %}
+<datalist id="lista_forn">
+  {% for f in itens | map(attribute='fornecedor') | select | unique | sort %}
+  <option value="{{ f }}">
+  {% endfor %}
+</datalist>
+
+<div class="modal fade" id="modalHist" tabindex="-1">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header" style="background:#1a3a5c">
+        <h6 class="modal-title text-white"><i class="bi bi-clock-history me-2"></i><span id="hist_nome"></span></h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <table class="table table-sm mb-0">
+          <thead><tr><th>Data</th><th>Fornecedor</th><th class="text-end">Antes</th><th class="text-end">Depois</th><th class="text-end">Variação</th></tr></thead>
+          <tbody id="hist_corpo"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
 {% endif %}
 
 {# ── Modal Novo Produto ── #}
@@ -201,6 +261,16 @@
               <label class="form-label small fw-semibold mb-1">Estoque Mínimo</label>
               <input type="number" name="estoque_minimo" class="form-control" value="0" min="0" step="1">
             </div>
+            {% if pdv_label == 'Central' %}
+            <div class="col-8">
+              <label class="form-label small fw-semibold mb-1">Fornecedor</label>
+              <input type="text" name="fornecedor" class="form-control" list="lista_forn">
+            </div>
+            <div class="col-4">
+              <label class="form-label small fw-semibold mb-1">Preço (R$)</label>
+              <input type="text" inputmode="decimal" name="preco" class="form-control">
+            </div>
+            {% endif %}
           </div>
         </div>
         <div class="modal-footer">
@@ -233,7 +303,8 @@ function filtrar() {
       total++;
       const nome  = tr.dataset.nome || '';
       const baixo = tr.dataset.baixo === '1';
-      let ok = true;
+      const ativo = tr.dataset.ativo !== '0';
+      let ok = fStatus === 'inativo' ? !ativo : ativo;
       if (fNome   && !nome.includes(fNome)) ok = false;
       if (fCat    && cat !== fCat) ok = false;
       if (fStatus === 'baixo' && !baixo) ok = false;
@@ -254,11 +325,37 @@ function filtrar() {
   el.textContent = (fNome || fCat || fStatus) ? `Exibindo ${vis} de ${total} itens` : '';
 }
 
+document.addEventListener('DOMContentLoaded', filtrar);   // esconde os inativos ao abrir
+
 function limpar() {
   document.getElementById('f_nome').value = '';
   document.getElementById('f_cat').value  = '';
   document.getElementById('f_status').value = '';
   filtrar();
+}
+
+async function verHistorico(id) {
+  const dados = await (await fetch(`/estoque-revenda/${id}/historico`)).json();
+  const reais = v => v == null ? '—' : v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+  document.getElementById('hist_nome').textContent = dados.nome;
+  const corpo = document.getElementById('hist_corpo');
+  corpo.innerHTML = '';
+  if (!dados.historico.length) {
+    corpo.innerHTML = '<tr><td colspan="5" class="text-muted">Nenhum preço registrado ainda.</td></tr>';
+  }
+  dados.historico.forEach(h => {
+    const tr = corpo.insertRow();
+    const data = h.data.slice(0, 10).split('-').reverse().join('/');
+    const varia = h.preco_anterior ? (h.preco_novo / h.preco_anterior - 1) * 100 : null;
+    [data, h.fornecedor || '—', reais(h.preco_anterior), reais(h.preco_novo),
+     varia == null ? '—' : (varia > 0 ? '+' : '') + varia.toFixed(0) + '%'].forEach((t, i) => {
+      const td = tr.insertCell();
+      td.textContent = t;
+      if (i > 1) td.className = 'text-end';
+      if (i === 4 && varia != null) td.classList.add(varia > 0 ? 'text-danger' : 'text-success');
+    });
+  });
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalHist')).show();
 }
 
 function toggleNovaCat() {

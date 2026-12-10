@@ -205,7 +205,20 @@ def init_db():
             estoque_minimo REAL DEFAULT 0,
             ativo INTEGER NOT NULL DEFAULT 1
         );
+        CREATE TABLE IF NOT EXISTS historico_precos_revenda (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            produto_id INTEGER NOT NULL,
+            preco_anterior REAL,
+            preco_novo REAL,
+            fornecedor TEXT,
+            data_registro TEXT DEFAULT CURRENT_TIMESTAMP
+        );
     ''')
+    for _col in ('preco REAL', 'fornecedor TEXT'):
+        try:
+            db.execute(f'ALTER TABLE estoque_revenda ADD COLUMN {_col}')
+        except Exception:
+            pass
     # Seed inicial: registra custo atual de cada ficha se tabela vazia
     if db.execute('SELECT COUNT(*) FROM historico_custo_fichas').fetchone()[0] == 0:
         from datetime import datetime as _dt
@@ -2562,6 +2575,42 @@ def estoque_revenda():
     return redirect(url_for('estoque_pdv', pdv='central'))
 
 
+def _ler_preco(texto):
+    texto = (texto or '').replace('R$', '').strip()
+    if ',' in texto:
+        texto = texto.replace('.', '').replace(',', '.')
+    try:
+        valor = float(texto)
+    except ValueError:
+        return None
+    return round(valor, 2) if valor > 0 else None
+
+
+def _salvar_preco_revenda(db, produto_id, preco, fornecedor):
+    """Grava preço e fornecedor de um produto de revenda; mudança de preço entra no histórico."""
+    atual = db.execute('SELECT preco, fornecedor FROM estoque_revenda WHERE id=?', (produto_id,)).fetchone()
+    if not atual:
+        return
+    fornecedor = (fornecedor or '').strip() or None
+    if preco is None:
+        preco = atual['preco']
+    elif atual['preco'] is None or abs(atual['preco'] - preco) >= 0.005:
+        db.execute('''INSERT INTO historico_precos_revenda (produto_id, preco_anterior, preco_novo, fornecedor)
+                      VALUES (?,?,?,?)''', (produto_id, atual['preco'], preco, fornecedor))
+    db.execute('UPDATE estoque_revenda SET preco=?, fornecedor=? WHERE id=?', (preco, fornecedor, produto_id))
+
+
+@app.route('/estoque-revenda/<int:id>/historico')
+def estoque_revenda_historico(id):
+    db = get_db()
+    item = db.execute('SELECT nome FROM estoque_revenda WHERE id=?', (id,)).fetchone()
+    hist = db.execute('''SELECT preco_anterior, preco_novo, fornecedor,
+                                datetime(data_registro, '-3 hours') AS data
+                         FROM historico_precos_revenda WHERE produto_id=? ORDER BY id DESC''', (id,)).fetchall()
+    db.close()
+    return jsonify(nome=item['nome'] if item else '', historico=[dict(r) for r in hist])
+
+
 _PDV_LABELS = {'central': 'Central', 'amaro': 'Amaro', 'portugues': 'Portugues', 'izabel': 'Izabel'}
 _PDV_COLORS = {'central': '1a3a5c', 'amaro': '1a5c2e', 'portugues': '7d3c0e', 'izabel': '5b1a6e'}
 
@@ -3011,7 +3060,7 @@ def estoque_pdv(pdv):
             if cat_val == '__nova__':
                 cat_val = request.form.get('nova_categoria', '').strip()
             if cat_val:
-                db.execute(
+                cur = db.execute(
                     'INSERT INTO estoque_revenda (categoria, subcategoria, nome, unidade, estoque_atual, estoque_minimo) VALUES (?,?,?,?,?,?)',
                     (cat_val,
                      request.form.get('subcategoria', '').strip() or None,
@@ -3020,6 +3069,8 @@ def estoque_pdv(pdv):
                      float(request.form.get('estoque_atual') or 0),
                      float(request.form.get('estoque_minimo') or 0))
                 )
+                _salvar_preco_revenda(db, cur.lastrowid, _ler_preco(request.form.get('preco')),
+                                      request.form.get('fornecedor'))
                 db.commit()
                 flash('Produto cadastrado.', 'success')
         elif acao == 'atualizar':
@@ -3034,7 +3085,24 @@ def estoque_pdv(pdv):
                 (float(request.form.get('estoque_minimo') or 0), int(request.form.get('id')))
             )
             db.commit()
+        elif acao == 'atualizar_preco':
+            _salvar_preco_revenda(db, int(request.form.get('id')), _ler_preco(request.form.get('preco')),
+                                  request.form.get('fornecedor'))
+            db.commit()
+        elif acao == 'alternar_ativo' and pdv == 'central':
+            item = db.execute('SELECT nome, ativo FROM estoque_revenda WHERE id=?',
+                              (int(request.form.get('id')),)).fetchone()
+            if item:
+                novo = 0 if item['ativo'] else 1
+                # vale para o Central e para todos os PDVs
+                db.execute('UPDATE estoque_revenda SET ativo=? WHERE nome=?', (novo, item['nome']))
+                db.commit()
+                if novo:
+                    flash(f"{item['nome']} reativado.", 'success')
+                else:
+                    flash(f"{item['nome']} desativado. Para ver de novo, escolha Status → Inativos.", 'success')
         elif acao == 'excluir':
+            db.execute('DELETE FROM historico_precos_revenda WHERE produto_id=?', (int(request.form.get('id')),))
             db.execute('DELETE FROM estoque_revenda WHERE id=?', (int(request.form.get('id')),))
             db.commit()
             flash('Item removido.', 'success')
@@ -3042,8 +3110,8 @@ def estoque_pdv(pdv):
         return redirect(url_for('estoque_pdv', pdv=pdv))
 
     rows = db.execute(
-        "SELECT * FROM estoque_revenda WHERE ativo=1 AND pdv=? ORDER BY categoria COLLATE NOCASE, nome COLLATE NOCASE",
-        (pdv_label,)
+        "SELECT * FROM estoque_revenda WHERE (ativo=1 OR ?) AND pdv=? ORDER BY categoria COLLATE NOCASE, nome COLLATE NOCASE",
+        (pdv == 'central', pdv_label)
     ).fetchall()
     db.close()
 
@@ -3051,10 +3119,10 @@ def estoque_pdv(pdv):
     itens_por_cat = OrderedDict()
     for r in rows:
         d = dict(r)
-        d['_baixo'] = bool(d.get('estoque_minimo') and (d.get('estoque_atual') or 0) < d['estoque_minimo'])
+        d['_baixo'] = bool(d['ativo'] and d.get('estoque_minimo') and (d.get('estoque_atual') or 0) < d['estoque_minimo'])
         itens_por_cat.setdefault(d['categoria'], []).append(d)
     cats = list(itens_por_cat.keys())
-    itens = rows
+    itens = [dict(r) for r in rows]
     return render_template('estoque_revenda.html', itens=itens, itens_por_cat=itens_por_cat, cats=cats,
                            pdv=pdv, pdv_label=pdv_label, pdv_color=pdv_color)
 
