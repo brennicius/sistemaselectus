@@ -1,0 +1,54 @@
+<div class="card shadow-sm mt-3 mb-4" style="max-width:640px" id="fornecedores">
+  <div class="card-header fw-semibold"><i class="bi bi-truck me-1"></i>Preços por fornecedor
+    <span class="text-muted fw-normal small">(por {{ ins.unidade_compra }})</span>
+  </div>
+  <div class="table-responsive">
+    <table class="table align-middle mb-0">
+      <thead><tr><th>Fornecedor</th><th>Preço</th><th>Última compra</th><th></th></tr></thead>
+      <tbody>
+        <tr>
+          <td class="fw-semibold">{{ ins.fornecedor or 'Não informado' }} <span class="badge text-bg-warning ms-1">★ principal</span></td>
+          <td>{% if ins.preco_compra %}R$ {{ ('%.2f'|format(ins.preco_compra)).replace('.', ',') }}{% else %}—{% endif %}</td>
+          <td>—</td>
+          <td></td>
+        </tr>
+        {% for f in outros_fornecedores %}
+        <tr>
+          <td>{{ f.fornecedor }}</td>
+          <td>R$ {{ ('%.2f'|format(f.preco)).replace('.', ',') }}</td>
+          <td>{{ f.data_compra[8:10] ~ '/' ~ f.data_compra[5:7] ~ '/' ~ f.data_compra[:4] if f.data_compra else '—' }}</td>
+          <td class="text-end text-nowrap">
+            <form method="post" class="d-inline" action="{{ url_for('insumo_fornecedor_principal', id=ins.id, fid=f.id) }}"
+                  onsubmit="return confirm('Usar este fornecedor e este preço no custo das fichas?')">
+              <button class="btn btn-sm btn-outline-primary">Tornar principal</button>
+            </form>
+            <form method="post" class="d-inline" action="{{ url_for('insumo_fornecedor_excluir', id=ins.id, fid=f.id) }}"
+                  onsubmit="return confirm('Remover este preço?')">
+              <button class="btn btn-sm btn-outline-danger" title="Remover"><i class="bi bi-trash"></i></button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="card-body border-top">
+    <form method="post" action="{{ url_for('insumo_fornecedor_salvar', id=ins.id) }}" class="row g-2 align-items-end">
+      <div class="col-sm-4">
+        <label class="form-label small mb-1">Outro fornecedor</label>
+        <input name="fornecedor" class="form-control form-control-sm" required placeholder="ex: Atacadão">
+      </div>
+      <div class="col-sm-3">
+        <label class="form-label small mb-1">Preço (R$)</label>
+        <input name="preco" class="form-control form-control-sm" required inputmode="decimal">
+      </div>
+      <div class="col-sm-3">
+        <label class="form-label small mb-1">Data da compra</label>
+        <input type="date" name="data_compra" class="form-control form-control-sm" value="{{ hoje }}">
+      </div>
+      <div class="col-sm-2">
+        <button class="btn btn-sm btn-primary w-100">Adicionar</button>
+      </div>
+    </form>
+  </div>
+</div>

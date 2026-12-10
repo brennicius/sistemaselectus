@@ -351,6 +351,9 @@ def init_db():
     # Repositorio de documentos da empresa: guarda so o link (os arquivos ficam no Google Drive)
     db.execute('CREATE TABLE IF NOT EXISTS documentos (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, categoria TEXT NOT NULL, link TEXT NOT NULL, validade TEXT, observacao TEXT, criado_em TEXT)')
     db.commit()
+    # Precos de outros fornecedores. O principal continua em insumos.fornecedor / preco_compra
+    db.execute('CREATE TABLE IF NOT EXISTS insumo_fornecedores (id INTEGER PRIMARY KEY AUTOINCREMENT, insumo_id INTEGER NOT NULL REFERENCES insumos(id) ON DELETE CASCADE, fornecedor TEXT NOT NULL COLLATE NOCASE, preco REAL NOT NULL, data_compra TEXT, UNIQUE(insumo_id, fornecedor))')
+    db.commit()
     try:
         db.execute("ALTER TABLE registros_producao ADD COLUMN tipo TEXT DEFAULT 'pereciveis'")
     except Exception:
@@ -735,9 +738,75 @@ def insumo_editar(id):
         db.commit(); db.close()
         flash('Insumo atualizado.', 'success')
         return redirect(url_for('insumos_lista'))
+    outros = db.execute('SELECT * FROM insumo_fornecedores WHERE insumo_id=? ORDER BY fornecedor', (id,)).fetchall()
     db.close()
     return render_template('insumo_form.html', ins=ins, CONV=CONV,
-                           produtos=_get_produtos_para_vincular())
+                           produtos=_get_produtos_para_vincular(),
+                           outros_fornecedores=outros,
+                           hoje=(datetime.utcnow() - timedelta(hours=3)).strftime('%Y-%m-%d'))
+
+
+_SQL_PRECO_FORNECEDOR = ('INSERT INTO insumo_fornecedores (insumo_id, fornecedor, preco, data_compra) VALUES (?,?,?,?) '
+                         'ON CONFLICT(insumo_id, fornecedor) DO UPDATE SET preco=excluded.preco, data_compra=excluded.data_compra')
+
+
+@app.route('/insumos/<int:id>/fornecedores', methods=['POST'])
+def insumo_fornecedor_salvar(id):
+    """Registra o preco pago a um fornecedor que nao e o principal."""
+    nome = (request.form.get('fornecedor') or '').strip()
+    texto = (request.form.get('preco') or '').strip().replace(',', '.')
+    data_compra = (request.form.get('data_compra') or '').strip() or None
+    try:
+        preco = float(texto)
+    except ValueError:
+        preco = 0
+    db = get_db()
+    ins = db.execute('SELECT fornecedor FROM insumos WHERE id=?', (id,)).fetchone()
+    if not ins:
+        db.close()
+        return redirect(url_for('insumos_lista'))
+    if not nome or not preco > 0:
+        flash('Informe o fornecedor e o preço.', 'danger')
+    elif nome.casefold() == (ins['fornecedor'] or '').strip().casefold():
+        flash(f'"{nome}" é o fornecedor principal. Altere o preço no campo de cima.', 'warning')
+    else:
+        db.execute(_SQL_PRECO_FORNECEDOR, (id, nome, preco, data_compra))
+        db.commit()
+        flash(f'Preço de {nome} registrado.', 'success')
+    db.close()
+    return redirect(url_for('insumo_editar', id=id))
+
+
+@app.route('/insumos/<int:id>/fornecedores/<int:fid>/principal', methods=['POST'])
+def insumo_fornecedor_principal(id, fid):
+    """Troca o principal; o anterior vai para a lista de outros fornecedores."""
+    db = get_db()
+    novo = db.execute('SELECT * FROM insumo_fornecedores WHERE id=? AND insumo_id=?', (fid, id)).fetchone()
+    ins = db.execute('SELECT fornecedor, preco_compra, fator_conversao FROM insumos WHERE id=?', (id,)).fetchone()
+    if novo and ins:
+        db.execute('DELETE FROM insumo_fornecedores WHERE id=?', (fid,))
+        if ins['preco_compra']:
+            db.execute(_SQL_PRECO_FORNECEDOR,
+                       (id, (ins['fornecedor'] or '').strip() or 'Não informado', ins['preco_compra'], None))
+        db.execute('UPDATE insumos SET fornecedor=?, preco_compra=? WHERE id=?', (novo['fornecedor'], novo['preco'], id))
+        if ins['preco_compra'] != novo['preco']:
+            fator = ins['fator_conversao'] or 1
+            db.execute('INSERT INTO historico_precos (insumo_id, preco_anterior, preco_novo) VALUES (?,?,?)',
+                       (id, (ins['preco_compra'] or 0) / fator, novo['preco'] / fator))
+            _recalcular_historico_fichas(db, id)
+        db.commit()
+        flash(f'{novo["fornecedor"]} agora é o fornecedor principal.', 'success')
+    db.close()
+    return redirect(url_for('insumo_editar', id=id))
+
+
+@app.route('/insumos/<int:id>/fornecedores/<int:fid>/excluir', methods=['POST'])
+def insumo_fornecedor_excluir(id, fid):
+    db = get_db()
+    db.execute('DELETE FROM insumo_fornecedores WHERE id=? AND insumo_id=?', (fid, id))
+    db.commit(); db.close()
+    flash('Preço removido.', 'success')
+    return redirect(url_for('insumo_editar', id=id))
 
 @app.route('/insumos/<int:id>/preco', methods=['POST'])
 def insumo_preco(id):
@@ -6654,6 +6723,9 @@ def fluxo_caixa():
 # ─────────────────────────────────────────────────────────────────────────────
 
 init_db()
+
+import acesso
+acesso.init_app(app)
 
 import financeiro
 financeiro.init_app(app, get_db)
