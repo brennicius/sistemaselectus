@@ -285,10 +285,34 @@
 
 {% block scripts %}
 <script>
+// A página recarrega a cada salvamento: lembra as categorias fechadas e a posição da tela
+const CHAVE_FECHADAS = 'estoque-fechadas-{{ pdv }}';
+const CHAVE_POSICAO  = 'estoque-posicao-{{ pdv }}';
+
 function toggleCat(el) {
   el.classList.toggle('open');
   el.nextElementSibling.classList.toggle('open');
+  const fechadas = [...document.querySelectorAll('.cat-block')]
+    .filter(b => !b.querySelector('.cat-header').classList.contains('open'))
+    .map(b => b.dataset.cat);
+  localStorage.setItem(CHAVE_FECHADAS, JSON.stringify(fechadas));
 }
+
+function restaurarTela() {
+  const fechadas = JSON.parse(localStorage.getItem(CHAVE_FECHADAS) || '[]');
+  document.querySelectorAll('.cat-block').forEach(b => {
+    if (!fechadas.includes(b.dataset.cat)) return;
+    b.querySelector('.cat-header').classList.remove('open');
+    b.querySelector('.cat-body').classList.remove('open');
+  });
+  const posicao = sessionStorage.getItem(CHAVE_POSICAO);
+  if (posicao !== null) {
+    sessionStorage.removeItem(CHAVE_POSICAO);
+    window.scrollTo({top: Number(posicao), behavior: 'instant'});
+  }
+}
+
+document.addEventListener('submit', () => sessionStorage.setItem(CHAVE_POSICAO, window.scrollY));
 
 function filtrar() {
   const fNome   = document.getElementById('f_nome').value.toLowerCase().trim();
@@ -325,7 +349,10 @@ function filtrar() {
   el.textContent = (fNome || fCat || fStatus) ? `Exibindo ${vis} de ${total} itens` : '';
 }
 
-document.addEventListener('DOMContentLoaded', filtrar);   // esconde os inativos ao abrir
+document.addEventListener('DOMContentLoaded', () => {
+  filtrar();          // esconde os inativos ao abrir
+  restaurarTela();
+});
 
 function limpar() {
   document.getElementById('f_nome').value = '';
