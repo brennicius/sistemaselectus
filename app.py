@@ -3197,6 +3197,11 @@ def estoque_central_pagina():
     return alertas(local='central')
 
 
+@app.route('/estoque/outros', endpoint='estoque_outros')
+def estoque_outros():
+    return alertas(local='outros')
+
+
 @app.route('/insumos/<int:id>/local', methods=['POST'])
 def insumo_local(id):
     dados = request.json or {}
@@ -3225,7 +3230,8 @@ def alertas(local=None):
     ''').fetchall()
     if local:
         alvo = local.capitalize()
-        insumos = [i for i in insumos if (i['local_estoque'] or 'Cozinha') in (alvo, 'Ambos')]
+        aceitos = (alvo,) if local == 'outros' else (alvo, 'Ambos')
+        insumos = [i for i in insumos if (i['local_estoque'] or 'Cozinha') in aceitos]
     rows_f = db.execute('''
         SELECT ft.insumo_id, p.nome
         FROM ficha_tecnica ft

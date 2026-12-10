@@ -49,6 +49,9 @@
   {% elif local == 'central' %}
   <h1><i class="bi bi-building me-2"></i>Estoque · Central</h1>
   <p>Insumos guardados na central — atualize o saldo e clique no disquete para salvar</p>
+  {% elif local == 'outros' %}
+  <h1><i class="bi bi-egg-fried me-2"></i>Estoque · Outros</h1>
+  <p>Insumos preparados na hora (bases, acompanhamentos), que não ficam guardados em estoque</p>
   {% else %}
   <h1><i class="bi bi-archive me-2"></i>Estoque</h1>
   <p>Estoque atual de todos os insumos — edite o valor e clique no disquete para salvar. Defina na coluna <strong>Local</strong> onde cada insumo fica (Cozinha, Central, Ambos ou Outros). <strong>Outros</strong> = preparado na hora, não fica em estoque e não aparece nas telas Cozinha e Central.</p>
