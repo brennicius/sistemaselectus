@@ -51,7 +51,7 @@
   <p>Insumos guardados na central — atualize o saldo e clique no disquete para salvar</p>
   {% else %}
   <h1><i class="bi bi-archive me-2"></i>Estoque</h1>
-  <p>Estoque atual de todos os insumos — edite o valor e clique no disquete para salvar. Defina na coluna <strong>Local</strong> onde cada insumo fica (Cozinha, Central ou Ambos).</p>
+  <p>Estoque atual de todos os insumos — edite o valor e clique no disquete para salvar. Defina na coluna <strong>Local</strong> onde cada insumo fica (Cozinha, Central, Ambos ou Outros). <strong>Outros</strong> = preparado na hora, não fica em estoque e não aparece nas telas Cozinha e Central.</p>
   {% endif %}
 </div>
 
@@ -240,7 +240,7 @@
           <td class="text-center">
             <div class="d-flex align-items-center gap-1">
               <select class="form-select form-select-sm local-sel" data-id="{{ ins.id }}" style="font-size:.78rem;min-width:95px">
-                {% for l in ['Cozinha','Central','Ambos'] %}
+                {% for l in ['Cozinha','Central','Ambos','Outros'] %}
                 <option value="{{ l }}"{{ ' selected' if (ins.local_estoque or 'Cozinha') == l }}>{{ l }}</option>
                 {% endfor %}
               </select>

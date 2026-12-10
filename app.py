@@ -3183,7 +3183,8 @@ def estoque_semana(pdv):
                            base_date=_BASE_INVENTARIO)
 
 
-LOCAIS_ESTOQUE = ('Cozinha', 'Central', 'Ambos')
+# Outros = preparado na hora, nao fica em estoque (nao aparece nas telas Cozinha nem Central)
+LOCAIS_ESTOQUE = ('Cozinha', 'Central', 'Ambos', 'Outros')
 
 
 @app.route('/estoque/cozinha', endpoint='estoque_cozinha')
