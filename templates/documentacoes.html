@@ -1,0 +1,156 @@
+{% extends "base.html" %}
+{% block title %}Documentações{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h4 class="mb-0"><i class="bi bi-folder2-open me-2"></i>Documentações</h4>
+    <small class="text-muted">Documentos da empresa. Os arquivos ficam no Google Drive; aqui fica o link.</small>
+  </div>
+  <button class="btn btn-primary" data-bs-toggle="modal" data-bs-target="#modal-doc" data-novo>
+    <i class="bi bi-plus-lg me-1"></i>Novo documento
+  </button>
+</div>
+
+{% if vencidos or vencendo %}
+<div class="alert {{ 'alert-danger' if vencidos else 'alert-warning' }} py-2">
+  <i class="bi bi-exclamation-triangle me-1"></i>
+  {% if vencidos %}<strong>{{ vencidos }}</strong> vencido(s){% endif %}{% if vencidos and vencendo %} e {% endif %}{% if vencendo %}<strong>{{ vencendo }}</strong> vencendo nos próximos 30 dias{% endif %}.
+</div>
+{% endif %}
+
+<div class="row g-2 mb-3">
+  <div class="col-md-5">
+    <input type="search" id="busca-doc" class="form-control" placeholder="Buscar por nome ou observação">
+  </div>
+  <div class="col-md-3">
+    <select id="filtro-cat" class="form-select">
+      <option value="">Todas as categorias</option>
+      {% for c in categorias %}<option>{{ c }}</option>{% endfor %}
+    </select>
+  </div>
+</div>
+
+{% if not total %}
+<div class="text-center text-muted border rounded p-5 bg-white">
+  <i class="bi bi-folder2 fs-1 d-block mb-2"></i>
+  Nenhum documento cadastrado. Clique em <strong>Novo documento</strong> e cole o link do Google Drive.
+</div>
+{% endif %}
+
+{% for categoria, docs in grupos if docs %}
+<div class="card mb-3 grupo-doc" data-categoria="{{ categoria }}">
+  <div class="card-header fw-semibold">{{ categoria }} <span class="badge text-bg-secondary">{{ docs|length }}</span></div>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle mb-0">
+      <thead>
+        <tr><th>Documento</th><th style="width:140px">Validade</th><th style="width:150px">Situação</th><th style="width:210px"></th></tr>
+      </thead>
+      <tbody>
+        {% for d in docs %}
+        <tr class="linha-doc" data-texto="{{ (d.nome ~ ' ' ~ (d.observacao or ''))|lower }}">
+          <td>
+            <div class="fw-semibold">{{ d.nome }}</div>
+            {% if d.observacao %}<small class="text-muted">{{ d.observacao }}</small>{% endif %}
+          </td>
+          <td>{{ d.validade_br or '—' }}</td>
+          <td>
+            {% if d.situacao == 'vencido' %}<span class="badge text-bg-danger">Vencido</span>
+            {% elif d.situacao == 'vencendo' %}<span class="badge text-bg-warning">{{ 'Vence hoje' if d.dias == 0 else 'Vence em %d dia(s)'|format(d.dias) }}</span>
+            {% elif d.situacao == 'ok' %}<span class="badge text-bg-success">Em dia</span>
+            {% else %}<span class="text-muted small">Sem validade</span>{% endif %}
+          </td>
+          <td class="text-end text-nowrap">
+            <a href="{{ d.link }}" target="_blank" rel="noopener noreferrer" class="btn btn-sm btn-outline-primary">
+              <i class="bi bi-box-arrow-up-right me-1"></i>Abrir
+            </a>
+            <button class="btn btn-sm btn-outline-secondary" title="Editar" data-bs-toggle="modal" data-bs-target="#modal-doc"
+                    data-id="{{ d.id }}" data-nome="{{ d.nome }}" data-categoria="{{ d.categoria }}" data-link="{{ d.link }}"
+                    data-validade="{{ d.validade or '' }}" data-observacao="{{ d.observacao or '' }}">
+              <i class="bi bi-pencil"></i>
+            </button>
+            <form method="post" action="{{ url_for('documento_excluir', id=d.id) }}" class="d-inline form-excluir" data-nome="{{ d.nome }}">
+              <button class="btn btn-sm btn-outline-danger" title="Remover"><i class="bi bi-trash"></i></button>
+            </form>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endfor %}
+
+<div class="modal fade" id="modal-doc" tabindex="-1">
+  <div class="modal-dialog">
+    <form class="modal-content" method="post" action="{{ url_for('documento_salvar') }}">
+      <div class="modal-header">
+        <h5 class="modal-title" id="titulo-modal">Novo documento</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" name="id">
+        <div class="mb-3">
+          <label class="form-label">Nome do documento</label>
+          <input name="nome" class="form-control" required placeholder="Ex.: Cartão CNPJ">
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Categoria</label>
+          <select name="categoria" class="form-select">
+            {% for c in categorias %}<option>{{ c }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Link do Google Drive</label>
+          <input name="link" class="form-control" required placeholder="https://drive.google.com/...">
+          <div class="form-text">No Drive, deixe o compartilhamento como <strong>Restrito</strong>.</div>
+        </div>
+        <div class="mb-3">
+          <label class="form-label">Validade <span class="text-muted">(se tiver)</span></label>
+          <input type="date" name="validade" class="form-control">
+        </div>
+        <div>
+          <label class="form-label">Observação <span class="text-muted">(opcional)</span></label>
+          <input name="observacao" class="form-control">
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-light" data-bs-dismiss="modal">Cancelar</button>
+        <button class="btn btn-primary">Salvar</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+  document.getElementById('modal-doc').addEventListener('show.bs.modal', e => {
+    const b = e.relatedTarget, f = e.target.querySelector('form');
+    f.reset();
+    ['id', 'nome', 'categoria', 'link', 'validade', 'observacao'].forEach(c => {
+      if (b.dataset[c] !== undefined) f.elements[c].value = b.dataset[c];
+      else if (c === 'id') f.elements[c].value = '';
+    });
+    document.getElementById('titulo-modal').textContent = b.dataset.id ? 'Editar documento' : 'Novo documento';
+  });
+
+  document.querySelectorAll('.form-excluir').forEach(f => f.addEventListener('submit', e => {
+    if (!confirm('Remover "' + f.dataset.nome + '" da lista? O arquivo continua no Google Drive.')) e.preventDefault();
+  }));
+
+  function filtrarDocs() {
+    const q = document.getElementById('busca-doc').value.trim().toLowerCase();
+    const cat = document.getElementById('filtro-cat').value;
+    document.querySelectorAll('.grupo-doc').forEach(g => {
+      let visiveis = 0;
+      g.querySelectorAll('.linha-doc').forEach(l => {
+        const ok = !q || l.dataset.texto.includes(q);
+        l.hidden = !ok;
+        if (ok) visiveis++;
+      });
+      g.hidden = !visiveis || (cat && g.dataset.categoria !== cat);
+    });
+  }
+  document.getElementById('busca-doc').addEventListener('input', filtrarDocs);
+  document.getElementById('filtro-cat').addEventListener('change', filtrarDocs);
+</script>
+{% endblock %}

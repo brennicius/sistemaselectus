@@ -1,7 +1,7 @@
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_file
 import sqlite3, os, math, io, json
 import pandas as pd
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 app = Flask(__name__)
 app.secret_key = 'selectus_cozinha_2024'
@@ -347,6 +347,9 @@ def init_db():
     except Exception:
         pass
     db.execute("UPDATE insumos SET local_estoque = CASE WHEN COALESCE(estoque_central,0) > 0 AND COALESCE(estoque_atual,0) > 0 THEN 'Ambos' WHEN COALESCE(estoque_central,0) > 0 THEN 'Central' ELSE 'Cozinha' END WHERE local_estoque IS NULL OR local_estoque = ''")
+    db.commit()
+    # Repositorio de documentos da empresa: guarda so o link (os arquivos ficam no Google Drive)
+    db.execute('CREATE TABLE IF NOT EXISTS documentos (id INTEGER PRIMARY KEY AUTOINCREMENT, nome TEXT NOT NULL, categoria TEXT NOT NULL, link TEXT NOT NULL, validade TEXT, observacao TEXT, criado_em TEXT)')
     db.commit()
     try:
         db.execute("ALTER TABLE registros_producao ADD COLUMN tipo TEXT DEFAULT 'pereciveis'")
@@ -3200,6 +3203,78 @@ def estoque_central_pagina():
 @app.route('/estoque/outros', endpoint='estoque_outros')
 def estoque_outros():
     return alertas(local='outros')
+
+
+CATEGORIAS_DOC = ('Empresa', 'Alvarás e Licenças', 'Certidões', 'Contratos', 'Outros')
+DOC_AVISO_DIAS = 30
+
+
+def _doc_do_form(f):
+    nome = (f.get('nome') or '').strip()
+    categoria = f.get('categoria') if f.get('categoria') in CATEGORIAS_DOC else 'Outros'
+    link = (f.get('link') or '').strip()
+    validade = (f.get('validade') or '').strip() or None
+    observacao = (f.get('observacao') or '').strip() or None
+    if link and '://' not in link:
+        link = 'https://' + link
+    if not nome:
+        return None, 'Informe o nome do documento.'
+    if not link.lower().startswith(('https://', 'http://')):
+        return None, 'Cole o link do documento (começa com https://).'
+    if validade:
+        try:
+            date.fromisoformat(validade)
+        except ValueError:
+            return None, 'Data de validade inválida.'
+    return (nome, categoria, link, validade, observacao), None
+
+
+@app.route('/documentacoes')
+def documentacoes():
+    db = get_db()
+    linhas = db.execute('SELECT * FROM documentos ORDER BY nome COLLATE NOCASE').fetchall()
+    db.close()
+    hoje = (datetime.utcnow() - timedelta(hours=3)).date()
+    docs = []
+    for r in linhas:
+        d = dict(r)
+        d['situacao'], d['dias'], d['validade_br'] = 'sem', None, None
+        if d['validade']:
+            val = date.fromisoformat(d['validade'])
+            d['dias'] = (val - hoje).days
+            d['validade_br'] = val.strftime('%d/%m/%Y')
+            d['situacao'] = 'vencido' if d['dias'] < 0 else ('vencendo' if d['dias'] <= DOC_AVISO_DIAS else 'ok')
+        docs.append(d)
+    grupos = [(c, [d for d in docs if d['categoria'] == c]) for c in CATEGORIAS_DOC]
+    return render_template('documentacoes.html', grupos=grupos, categorias=CATEGORIAS_DOC, total=len(docs),
+                           vencidos=sum(d['situacao'] == 'vencido' for d in docs),
+                           vencendo=sum(d['situacao'] == 'vencendo' for d in docs))
+
+
+@app.route('/documentacoes/salvar', methods=['POST'])
+def documento_salvar():
+    dados, erro = _doc_do_form(request.form)
+    if erro:
+        flash(erro, 'danger')
+        return redirect(url_for('documentacoes'))
+    doc_id = request.form.get('id', type=int)
+    db = get_db()
+    if doc_id:
+        db.execute('UPDATE documentos SET nome=?, categoria=?, link=?, validade=?, observacao=? WHERE id=?', dados + (doc_id,))
+    else:
+        db.execute('INSERT INTO documentos (nome, categoria, link, validade, observacao, criado_em) VALUES (?,?,?,?,?,datetime("now","-3 hours"))', dados)
+    db.commit(); db.close()
+    flash(f'Documento "{dados[0]}" salvo.', 'success')
+    return redirect(url_for('documentacoes'))
+
+
+@app.route('/documentacoes/<int:id>/excluir', methods=['POST'])
+def documento_excluir(id):
+    db = get_db()
+    db.execute('DELETE FROM documentos WHERE id=?', (id,))
+    db.commit(); db.close()
+    flash('Documento removido da lista. O arquivo continua no Google Drive.', 'success')
+    return redirect(url_for('documentacoes'))
 
 
 @app.route('/insumos/<int:id>/local', methods=['POST'])
