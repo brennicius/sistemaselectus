@@ -2,6 +2,7 @@ from flask import Flask, render_template, request, redirect, url_for, flash, jso
 import sqlite3, os, math, io, json
 import pandas as pd
 from datetime import datetime, date, timedelta
+import movimentos
 
 app = Flask(__name__)
 app.secret_key = 'selectus_cozinha_2024'
@@ -111,6 +112,7 @@ def get_db():
     c = sqlite3.connect(DB)
     c.row_factory = sqlite3.Row
     c.execute("PRAGMA foreign_keys = ON")
+    movimentos.ligar_origem(c)
     return c
 
 def init_db():
@@ -518,6 +520,7 @@ def init_db():
         if not exists:
             db.execute('INSERT INTO fluxo_clientes (nome) VALUES (?)', (nome,))
     db.commit()
+    movimentos.preparar(db)  # histórico de entradas e saídas do estoque
     db.close()
 
 def _recalcular_historico_fichas(db, insumo_id):
@@ -6797,6 +6800,7 @@ acesso.init_app(app)
 
 import financeiro
 financeiro.init_app(app, get_db)
+movimentos.init_app(app, get_db)
 
 if __name__ == '__main__':
     import webbrowser, threading

@@ -1,0 +1,82 @@
+{% extends "base.html" %}
+{% block title %}Histórico do Estoque{% endblock %}
+{% block content %}
+{% macro qtd(v) %}{{ '{:,.2f}'.format(v).replace(',', 'X').replace('.', ',').replace('X', '.').replace(',00', '') }}{% endmacro %}
+
+<div class="page-header">
+  <h1><i class="bi bi-clock-history me-2"></i>Histórico do Estoque</h1>
+  <p class="text-muted small">Toda entrada e saída de insumo, com data, hora e de onde veio.</p>
+</div>
+
+<form method="get" class="row g-2 align-items-end mb-3">
+  <div class="col-12 col-md-4">
+    <label class="form-label small mb-0">Insumo</label>
+    <input name="insumo" class="form-control" list="lista-insumos" value="{{ f.insumo }}" placeholder="Todos">
+    <datalist id="lista-insumos">{% for n in nomes %}<option value="{{ n }}">{% endfor %}</datalist>
+  </div>
+  <div class="col-6 col-md-2">
+    <label class="form-label small mb-0">De</label>
+    <input type="date" name="de" class="form-control" value="{{ f.de }}">
+  </div>
+  <div class="col-6 col-md-2">
+    <label class="form-label small mb-0">Até</label>
+    <input type="date" name="ate" class="form-control" value="{{ f.ate }}">
+  </div>
+  <div class="col-6 col-md-1">
+    <label class="form-label small mb-0">Local</label>
+    <select name="local" class="form-select">
+      <option value="">Todos</option>
+      {% for l in ['Cozinha', 'Central'] %}<option {{ 'selected' if f.local == l }}>{{ l }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="col-6 col-md-2">
+    <label class="form-label small mb-0">Tipo</label>
+    <select name="tipo" class="form-select">
+      <option value="">Entradas e saídas</option>
+      <option value="entrada" {{ 'selected' if f.tipo == 'entrada' }}>Só entradas</option>
+      <option value="saida" {{ 'selected' if f.tipo == 'saida' }}>Só saídas</option>
+    </select>
+  </div>
+  <div class="col-12 col-md-1">
+    <button class="btn btn-primary w-100">Filtrar</button>
+  </div>
+</form>
+
+{% if totais %}
+<div class="alert alert-light border py-2">
+  No período: <span class="text-success fw-bold">entrou {{ qtd(totais.entradas) }} {{ totais.unidade }}</span>
+  · <span class="text-danger fw-bold">saiu {{ qtd(totais.saidas) }} {{ totais.unidade }}</span>
+</div>
+{% endif %}
+{% if cortado %}
+<div class="alert alert-warning py-2">Mostrando as {{ limite }} mudanças mais recentes. Use os filtros para ver o restante.</div>
+{% endif %}
+
+<div class="table-responsive">
+  <table class="table table-sm table-hover align-middle">
+    <thead>
+      <tr>
+        <th>Data</th><th>Insumo</th><th>Local</th>
+        <th class="text-end">Antes</th><th class="text-end">Variação</th><th class="text-end">Depois</th>
+        <th>Origem</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for m in linhas %}
+      {% set dif = m.depois - m.antes %}
+      <tr>
+        <td class="text-nowrap">{{ m.data_hora[8:10] }}/{{ m.data_hora[5:7] }}/{{ m.data_hora[0:4] }} <span class="text-muted">{{ m.data_hora[11:16] }}</span></td>
+        <td>{% if m.nome %}<a href="{{ url_for('estoque_historico', insumo=m.nome, de=f.de, ate=f.ate) }}" class="text-decoration-none">{{ m.nome }}</a>{% else %}<span class="text-muted">Insumo excluído</span>{% endif %}</td>
+        <td>{{ m.local }}</td>
+        <td class="text-end text-muted">{{ qtd(m.antes) }}</td>
+        <td class="text-end fw-bold text-nowrap {{ 'text-success' if dif > 0 else 'text-danger' }}">{{ '+' if dif > 0 else '−' }}{{ qtd(dif|abs) }} {{ m.unidade_uso or '' }}</td>
+        <td class="text-end">{{ qtd(m.depois) }}</td>
+        <td class="small">{{ m.origem or '' }}</td>
+      </tr>
+      {% else %}
+      <tr><td colspan="7" class="text-center text-muted py-4">Nenhuma mudança no período.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}
