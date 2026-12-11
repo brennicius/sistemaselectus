@@ -180,9 +180,11 @@
             {{ minimo|num_br(2) if minimo else '—' }}
           </td>
 
+          {# quantas unidades de uso cabem em 1 unidade de compra (vale para Cozinha e Central) #}
+          {% set fator = ins.qtd_por_embalagem or ins.fator_conversao or 1 %}
+
           {# Cozinha #}
           {% if local != 'central' %}
-          {% set fator = ins.qtd_por_embalagem or 1 %}
           <td class="text-end" style="background:rgba(26,58,92,.05)">
             <div class="d-flex justify-content-end align-items-center gap-1 estoque-row"
                  data-id="{{ ins.id }}" data-endpoint="/insumos/{{ ins.id }}/estoque"
