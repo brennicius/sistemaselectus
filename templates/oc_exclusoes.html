@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{% block title %}Histórico de exclusões{% endblock %}
+{% block content %}
+<div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-clock-history me-2"></i>Histórico de exclusões</h1>
+    <p class="mb-0">Pedidos de compra que foram excluídos, com quem excluiu, o motivo e os itens como estavam.</p>
+  </div>
+  <a href="{{ url_for('oc_lista') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Pedidos de Compra</a>
+</div>
+
+{% if not exclusoes %}
+<div class="alert alert-info">Nenhum pedido foi excluído.</div>
+{% else %}
+<div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
+<table class="table table-sm align-middle mb-0">
+  <thead class="table-dark"><tr>
+    <th>Excluído em</th><th>Por</th><th>Motivo</th><th>Pedido</th><th>Tipo</th><th>Fornecedor</th>
+    <th class="text-center">Data do pedido</th><th class="text-center">Status na exclusão</th><th class="text-end">Total</th><th></th>
+  </tr></thead>
+  <tbody>
+  {% for e in exclusoes %}
+    <tr>
+      <td class="text-nowrap">{{ e.excluido_em[8:10] }}/{{ e.excluido_em[5:7] }}/{{ e.excluido_em[:4] }} {{ e.excluido_em[11:16] }}</td>
+      <td class="fw-semibold">{{ e.excluido_por }}</td>
+      <td>{{ e.motivo or '—' }}</td>
+      <td class="text-muted">#{{ e.pedido_id }}</td>
+      <td><span class="badge {{ 'bg-primary' if e.tipo == 'insumos' else 'bg-success' }}">{{ 'Insumos' if e.tipo == 'insumos' else 'Revenda' }}</span></td>
+      <td>{{ e.fornecedor }}</td>
+      <td class="text-center">{% if e.data_pedido %}{{ e.data_pedido[8:10] }}/{{ e.data_pedido[5:7] }}/{{ e.data_pedido[:4] }}{% else %}—{% endif %}</td>
+      <td class="text-center">{{ STATUS.get(e.status, e.status) }}
+        {% if e.estoque_desfeito %}<div class="small text-danger">estoque desfeito</div>{% endif %}</td>
+      <td class="text-end">{{ (e.total or 0)|brl }}</td>
+      <td><button class="btn btn-sm btn-outline-secondary" type="button" data-bs-toggle="collapse" data-bs-target="#exc{{ e.id }}"
+                  aria-expanded="false" aria-controls="exc{{ e.id }}">{{ e.n_itens }} itens</button></td>
+    </tr>
+    <tr class="collapse" id="exc{{ e.id }}"><td colspan="10" class="bg-light">
+      {% if e.nf_numero or e.recebido_por or e.separado_por %}<div class="small mb-1">
+        {% if e.recebido_por %}Conferido por {{ e.recebido_por }}{% endif %}{% if e.nf_numero %} · NF {{ e.nf_numero }}{% endif %}{% if e.separado_por %} · separado por {{ e.separado_por }}{% endif %}</div>{% endif %}
+      <table class="table table-sm mb-0">
+        <thead><tr><th>Produto</th><th>Destinos</th><th class="text-end">Pedida</th><th class="text-end">Preço</th><th class="text-end">Recebida</th><th class="text-end">Preço NF</th></tr></thead>
+        <tbody>
+        {% for it in e.itens %}
+          <tr>
+            <td>{{ it.nome }} <span class="text-muted small">{{ it.unidade or '' }}</span></td>
+            <td class="small">{% for d, v in it.dist.items() %}{{ d }}: {{ ('%g'|format(v.pedida)).replace('.', ',') }}{% if v.separada is not none %} (sep. {{ ('%g'|format(v.separada)).replace('.', ',') }}){% endif %}{{ ' · ' if not loop.last }}{% endfor %}
+              {% if it.a_dividir and it.a_dividir > 0.005 %}{{ ' · ' if it.dist }}Dividir depois: {{ ('%g'|format(it.a_dividir)).replace('.', ',') }}{% endif %}</td>
+            <td class="text-end">{{ ('%g'|format(it.qtd_pedida or 0)).replace('.', ',') }}</td>
+            <td class="text-end">{{ it.preco_unit|brl if it.preco_unit is not none else '—' }}</td>
+            <td class="text-end">{{ ('%g'|format(it.qtd_recebida)).replace('.', ',') if it.qtd_recebida is not none else '—' }}</td>
+            <td class="text-end">{{ it.preco_nf|brl if it.preco_nf is not none else '—' }}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div></div>
+{% endif %}
+{% endblock %}

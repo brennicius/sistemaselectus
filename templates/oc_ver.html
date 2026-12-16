@@ -16,7 +16,8 @@
       <a href="{{ url_for('oc_separacao', pid=ped.id) }}" class="btn btn-success"><i class="bi bi-boxes me-1"></i>{{ 'Ver separação' if ped.status == 'separado' else 'Separar por PDV' }}</a>
     {% endif %}
     <form method="post" action="{{ url_for('oc_excluir', pid=ped.id) }}"
-          onsubmit="return confirm('Excluir o pedido #{{ ped.id }}?{% if ped.status != 'aberto' %} A entrada no estoque deste pedido será desfeita.{% endif %}')">
+          onsubmit="return pedirExclusao(this, 'Excluir o pedido #{{ ped.id }}?{% if ped.status != 'aberto' %} A entrada no estoque deste pedido será desfeita.{% endif %}')">
+      <input type="hidden" name="excluido_por"><input type="hidden" name="motivo">
       <button class="btn btn-outline-danger" title="Excluir pedido"><i class="bi bi-trash"></i></button>
     </form>
     <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i></button>
@@ -74,4 +75,14 @@
 </table>
 </div></div></div>
 {% if rec %}<p class="small text-muted mt-2">Linhas vermelhas = chegou diferente do pedido (aparecem nos alertas do comprador até serem revisadas).</p>{% endif %}
+<script>
+function pedirExclusao(f, msg) {
+  if (!confirm(msg)) return false;
+  const quem = (prompt('Quem está excluindo?') || '').trim();
+  if (!quem) { alert('A exclusão precisa do nome de quem está excluindo.'); return false; }
+  f.excluido_por.value = quem;
+  f.motivo.value = (prompt('Motivo da exclusão (opcional):') || '').trim();
+  return true;
+}
+</script>
 {% endblock %}

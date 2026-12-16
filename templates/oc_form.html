@@ -16,11 +16,8 @@
   <div class="row g-3">
     <div class="col-md-4">
       <label class="form-label fw-semibold" for="fornecedor">Fornecedor</label>
-      <input type="text" id="fornecedor" name="fornecedor" class="form-control" required list="forn_list"
-             value="{{ ped.fornecedor if ped else '' }}" placeholder="ex: Atacadão">
-      <datalist id="forn_list">
-        {% for f in produtos|map(attribute='fornecedor')|select|unique|sort %}<option value="{{ f }}">{% endfor %}
-      </datalist>
+      <input type="text" id="fornecedor" name="fornecedor" class="form-control" required autocomplete="off"
+             value="{{ ped.fornecedor if ped else '' }}" placeholder="Digite para buscar…">
     </div>
     <div class="col-md-2">
       <label class="form-label fw-semibold" for="data_pedido">Data do pedido</label>
@@ -37,9 +34,6 @@
   </div>
 </div></div>
 
-<datalist id="prod_list">
-  {% for p in produtos %}<option value="{{ p.nome }}">{% endfor %}
-</datalist>
 
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
 <table class="table table-sm align-middle mb-0" id="tab">
@@ -78,6 +72,14 @@
 <style>
 #tab .nome{min-width:240px}#tab .unid{min-width:60px}#tab .preco{min-width:90px}#tab .q{min-width:64px}
 #tab th{white-space:nowrap}
+.ac-box{position:absolute;z-index:1080;background:var(--bs-body-bg,#fff);border:1px solid #ced4da;border-radius:.375rem;
+  box-shadow:0 .5rem 1rem rgba(0,0,0,.15);max-height:300px;overflow-y:auto;min-width:220px}
+.ac-item{padding:.35rem .75rem;cursor:pointer;display:flex;justify-content:space-between;gap:1rem;white-space:nowrap}
+.ac-item.ativo,.ac-item:hover{background:#e7f1ff}
+.ac-item mark{padding:0;background:#ffe58a}
+.ac-sub{color:#6c757d;font-size:.8em}
+.ac-sep{padding:.25rem .75rem;font-size:.75em;color:#6c757d;background:#f8f9fa;text-transform:uppercase;letter-spacing:.03em}
+.ac-vazio{padding:.4rem .75rem;color:#6c757d;font-size:.9em}
 </style>
 <script>
 const PRODS = {{ produtos|tojson }};
@@ -88,11 +90,73 @@ const porNome = {}; PRODS.forEach(p => porNome[p.nome.toLowerCase()] = p);
 const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const num = s => { s = (s || '').toString().replace('R$','').trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
 let seq = 0;
+const FORNS = [...new Set(PRODS.map(p => p.fornecedor).filter(Boolean).concat({{ fornecedores_oc|tojson }}))]
+  .sort((a, b) => a.localeCompare(b, 'pt-BR'));
+const norm = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+const esc = t => (t || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+function destaca(txt, q) {
+  const i = norm(txt).indexOf(norm(q));
+  if (!q || i < 0) return esc(txt);
+  return esc(txt.slice(0, i)) + '<mark>' + esc(txt.slice(i, i + q.length)) + '</mark>' + esc(txt.slice(i + q.length));
+}
+// Busca enquanto digita: fonte(q) devolve [{label, sub, valor, sep}]
+function autocompletar(inp, fonte, escolher) {
+  const box = document.createElement('div'); box.className = 'ac-box'; box.style.display = 'none';
+  document.body.appendChild(box);
+  let itens = [], ativo = -1;
+  const fechar = () => { box.style.display = 'none'; ativo = -1; };
+  const marcar = i => { ativo = i; box.querySelectorAll('.ac-item').forEach((el, k) => el.classList.toggle('ativo', k === i));
+    const el = box.querySelectorAll('.ac-item')[i]; if (el) el.scrollIntoView({block: 'nearest'}); };
+  function abrir() {
+    const q = inp.value.trim();
+    itens = fonte(q);
+    let h = '', k = 0;
+    itens.forEach(it => {
+      if (it.sep) { h += `<div class="ac-sep">${esc(it.sep)}</div>`; return; }
+      h += `<div class="ac-item" data-k="${k++}"><span>${destaca(it.label, q)}</span>${it.sub ? `<span class="ac-sub">${esc(it.sub)}</span>` : ''}</div>`;
+    });
+    itens = itens.filter(it => !it.sep);
+    box.innerHTML = h || '<div class="ac-vazio">Nenhum nome encontrado</div>';
+    const r = inp.getBoundingClientRect();
+    box.style.left = (r.left + scrollX) + 'px'; box.style.top = (r.bottom + scrollY + 2) + 'px';
+    box.style.width = Math.min(Math.max(r.width, 460), innerWidth - r.left - 16) + 'px'; box.style.display = 'block';
+    marcar(q && itens.length ? 0 : -1);
+  }
+  box.addEventListener('mousedown', e => { const el = e.target.closest('.ac-item'); if (!el) return;
+    e.preventDefault(); escolher(itens[+el.dataset.k]); fechar(); });
+  inp.addEventListener('input', abrir);
+  inp.addEventListener('focus', abrir);
+  inp.addEventListener('blur', () => setTimeout(fechar, 120));
+  inp.addEventListener('keydown', e => {
+    if (box.style.display === 'none') return;
+    if (e.key === 'ArrowDown') { e.preventDefault(); marcar(Math.min(ativo + 1, itens.length - 1)); }
+    else if (e.key === 'ArrowUp') { e.preventDefault(); marcar(Math.max(ativo - 1, 0)); }
+    else if (e.key === 'Enter' || e.key === 'Tab') { if (ativo >= 0) { if (e.key === 'Enter') e.preventDefault(); escolher(itens[ativo]); } fechar(); }
+    else if (e.key === 'Escape') fechar();
+  });
+}
+const fornInp = document.getElementById('fornecedor');
+autocompletar(fornInp, q => FORNS.filter(f => norm(f).includes(norm(q)))
+    .sort((a, b) => (norm(b).startsWith(norm(q)) - norm(a).startsWith(norm(q))))
+    .map(f => ({label: f, valor: f, sub: PRODS.filter(p => p.fornecedor === f).length + ' produtos'})),
+  it => { fornInp.value = it.valor; });
+function buscaProdutos(q) {
+  const f = norm(fornInp.value.trim());
+  const hits = PRODS.filter(p => norm(p.nome).includes(norm(q)))
+    .sort((a, b) => (norm(b.nome).startsWith(norm(q)) - norm(a.nome).startsWith(norm(q))) || a.nome.localeCompare(b.nome, 'pt-BR'));
+  const toIt = p => ({label: p.nome, sub: [p.fornecedor, p.preco ? brl(p.preco) : ''].filter(Boolean).join(' · '), p});
+  if (!f) return hits.slice(0, 60).map(toIt);
+  const doForn = hits.filter(p => norm(p.fornecedor) === f), outros = hits.filter(p => norm(p.fornecedor) !== f);
+  const out = [];
+  if (doForn.length) out.push({sep: 'Deste fornecedor'}, ...doForn.slice(0, 60).map(toIt));
+  if (outros.length && q) out.push({sep: 'Outros fornecedores'}, ...outros.slice(0, 40).map(toIt));
+  return out;
+}
 
 function addLinha(it) {
   seq++;
   const tr = document.createElement('tr');
-  let h = `<td><input name="item_nome" class="form-control form-control-sm nome" list="prod_list" placeholder="Digite para buscar…" value="${it ? it.nome.replace(/"/g,'&quot;') : ''}">
+  let h = `<td><input name="item_nome" class="form-control form-control-sm nome" autocomplete="off" placeholder="Digite para buscar…" value="${it ? it.nome.replace(/"/g,'&quot;') : ''}">
            <input type="hidden" name="item_ref" class="ref" value="${it && it.ref_id ? it.ref_id : ''}"></td>
            <td><input name="item_unid" class="form-control form-control-sm unid" value="${it && it.unidade ? it.unidade : ''}"></td>
            <td><input name="item_preco" class="form-control form-control-sm preco text-end" inputmode="decimal" value="${it && it.preco_unit != null ? String(it.preco_unit).replace('.', ',') : ''}"></td>`;
@@ -106,17 +170,18 @@ function addLinha(it) {
   tr.innerHTML = h;
   document.getElementById('linhas').appendChild(tr);
   const nome = tr.querySelector('.nome');
-  nome.addEventListener('change', () => {
-    const p = porNome[nome.value.trim().toLowerCase()];
+  const aplicar = p => {
     tr.querySelector('.ref').value = p ? p.id : '';
     if (p) {
+      nome.value = p.nome;
       tr.querySelector('.unid').value = p.unidade || '';
       if (!tr.querySelector('.preco').value && p.preco) tr.querySelector('.preco').value = String(p.preco).replace('.', ',');
-      const f = document.getElementById('fornecedor');
-      if (!f.value && p.fornecedor) f.value = p.fornecedor;
+      if (!fornInp.value && p.fornecedor) fornInp.value = p.fornecedor;
     }
     calc();
-  });
+  };
+  autocompletar(nome, buscaProdutos, it => aplicar(it.p));
+  nome.addEventListener('change', () => aplicar(porNome[nome.value.trim().toLowerCase()]));
   tr.querySelectorAll('input').forEach(i => i.addEventListener('input', calc));
   calc();
 }

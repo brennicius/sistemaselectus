@@ -1,5 +1,6 @@
 """Pedidos de Compra: pedido com itens divididos por destino, conferência pelo
 estoque, alertas de divergência para o comprador e separação por PDV."""
+import json
 from datetime import datetime
 from flask import render_template, request, redirect, url_for, flash, jsonify
 
@@ -57,6 +58,13 @@ def init_tables(db):
             revisado_em TEXT,
             obs_revisao TEXT
         );
+        CREATE TABLE IF NOT EXISTS oc_exclusoes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pedido_id INTEGER, tipo TEXT, fornecedor TEXT, data_pedido TEXT, data_prevista TEXT,
+            status TEXT, total REAL, n_itens INTEGER, itens_json TEXT, nf_numero TEXT,
+            recebido_por TEXT, separado_por TEXT, estoque_desfeito INTEGER DEFAULT 0,
+            excluido_por TEXT, motivo TEXT, excluido_em TEXT
+        );
         CREATE TABLE IF NOT EXISTS oc_distrib (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id INTEGER NOT NULL REFERENCES oc_itens(id) ON DELETE CASCADE,
@@ -97,6 +105,10 @@ def _produtos(db, tipo):
         rows = db.execute('''SELECT id, nome, unidade, preco, fornecedor FROM estoque_revenda
                              WHERE pdv='Central' AND ativo=1 ORDER BY nome COLLATE NOCASE''').fetchall()
     return [dict(r) for r in rows]
+
+
+def _forn_oc(db):
+    return [r[0] for r in db.execute("SELECT DISTINCT fornecedor FROM oc_pedidos WHERE fornecedor!=''").fetchall()]
 
 
 def _carregar(db, pid):
@@ -225,8 +237,9 @@ def register(app, get_db):
             flash(f'Pedido #{pid} lançado com {n} produto(s).', 'success')
             return redirect(url_for('oc_ver', pid=pid))
         prods = _produtos(db, tipo)
+        fo = _forn_oc(db)
         db.close()
-        return render_template('oc_form.html', tipo=tipo, TIPOS=TIPOS, destinos=DESTINOS[tipo],
+        return render_template('oc_form.html', tipo=tipo, fornecedores_oc=fo, TIPOS=TIPOS, destinos=DESTINOS[tipo],
                                produtos=prods, ped=None, itens=[],
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
@@ -250,8 +263,9 @@ def register(app, get_db):
             flash(f'Pedido #{pid} atualizado ({n} produto(s)).', 'success')
             return redirect(url_for('oc_ver', pid=pid))
         prods = _produtos(db, ped['tipo'])
+        fo = _forn_oc(db)
         db.close()
-        return render_template('oc_form.html', tipo=ped['tipo'], TIPOS=TIPOS,
+        return render_template('oc_form.html', tipo=ped['tipo'], fornecedores_oc=fo, TIPOS=TIPOS,
                                destinos=DESTINOS[ped['tipo']], produtos=prods, ped=ped, itens=itens,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
@@ -274,6 +288,12 @@ def register(app, get_db):
         if not ped:
             db.close(); return redirect(url_for('oc_lista'))
         agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+        quem = request.form.get('excluido_por', '').strip()
+        motivo = request.form.get('motivo', '').strip()
+        if not quem:
+            db.close()
+            flash('Informe quem está excluindo o pedido.', 'danger')
+            return redirect(request.referrer or url_for('oc_lista'))
         desfeito = False
         if ped['status'] != 'aberto':
             desfeito = True
@@ -304,12 +324,32 @@ def register(app, get_db):
                     if abs(liquido) > TOL:
                         db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
                                    (liquido, it['ref_id']))
+        snap = [{'nome': it['nome'], 'unidade': it['unidade'], 'qtd_pedida': it['qtd_pedida'],
+                 'preco_unit': it['preco_unit'], 'qtd_recebida': it['qtd_recebida'], 'preco_nf': it['preco_nf'],
+                 'dist': {k: {'pedida': v['qtd_pedida'], 'separada': v['qtd_separada']} for k, v in it['dist'].items()},
+                 'a_dividir': it['a_dividir']} for it in itens]
+        db.execute('''INSERT INTO oc_exclusoes (pedido_id, tipo, fornecedor, data_pedido, data_prevista, status, total,
+                      n_itens, itens_json, nf_numero, recebido_por, separado_por, estoque_desfeito, excluido_por,
+                      motivo, excluido_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+                   (pid, ped['tipo'], ped['fornecedor'], ped['data_pedido'], ped['data_prevista'], ped['status'],
+                    sum(it['total_pedido'] for it in itens), len(itens), json.dumps(snap, ensure_ascii=False),
+                    ped['nf_numero'], ped['recebido_por'], ped['separado_por'], 1 if desfeito else 0,
+                    quem, motivo or None, agora))
         db.execute('DELETE FROM oc_distrib WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
         db.execute('DELETE FROM oc_itens WHERE pedido_id=?', (pid,))
         db.execute('DELETE FROM oc_pedidos WHERE id=?', (pid,))
         db.commit(); db.close()
-        flash(f'Pedido #{pid} excluído.' + (' A entrada no estoque foi desfeita.' if desfeito else ''), 'success')
+        flash(f'Pedido #{pid} excluído e guardado no histórico de exclusões.' + (' A entrada no estoque foi desfeita.' if desfeito else ''), 'success')
         return redirect(url_for('oc_lista'))
+
+    @app.route('/compras-pedidos/exclusoes')
+    def oc_exclusoes():
+        db = get_db(); init_tables(db)
+        rows = [dict(r) for r in db.execute('SELECT * FROM oc_exclusoes ORDER BY id DESC').fetchall()]
+        db.close()
+        for r in rows:
+            r['itens'] = json.loads(r['itens_json'] or '[]')
+        return render_template('oc_exclusoes.html', exclusoes=rows, TIPOS=TIPOS, STATUS=STATUS)
 
     # ── Conferência / entrada (pessoal do estoque) ─────────────────────────
     @app.route('/compras-pedidos/<int:pid>/conferir', methods=['GET', 'POST'])

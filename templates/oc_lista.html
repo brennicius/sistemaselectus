@@ -9,6 +9,7 @@
   <div class="d-flex gap-2">
     <a href="{{ url_for('oc_novo', tipo='insumos') }}" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>Pedido de Insumos</a>
     <a href="{{ url_for('oc_novo', tipo='revenda') }}" class="btn btn-success"><i class="bi bi-plus-lg me-1"></i>Pedido de Revenda</a>
+    <a href="{{ url_for('oc_exclusoes') }}" class="btn btn-outline-secondary"><i class="bi bi-clock-history me-1"></i>Histórico de exclusões</a>
   </div>
 </div>
 
@@ -84,7 +85,8 @@
         <a href="{{ url_for('oc_separacao', pid=p.id) }}" class="btn btn-sm btn-success">Separar por PDV</a>
         {% endif %}
         <form method="post" action="{{ url_for('oc_excluir', pid=p.id) }}" class="d-inline"
-              onsubmit="return confirm('Excluir o pedido #{{ p.id }} ({{ p.fornecedor }})?{% if p.status != 'aberto' %} A entrada no estoque deste pedido será desfeita.{% endif %}')">
+              onsubmit="return pedirExclusao(this, 'Excluir o pedido #{{ p.id }} ({{ p.fornecedor }})?{% if p.status != 'aberto' %} A entrada no estoque deste pedido será desfeita.{% endif %}')">
+          <input type="hidden" name="excluido_por"><input type="hidden" name="motivo">
           <button class="btn btn-sm btn-outline-danger" title="Excluir pedido"><i class="bi bi-trash"></i></button>
         </form>
       </td>
@@ -94,4 +96,14 @@
 </table>
 </div></div></div>
 {% endif %}
+<script>
+function pedirExclusao(f, msg) {
+  if (!confirm(msg)) return false;
+  const quem = (prompt('Quem está excluindo?') || '').trim();
+  if (!quem) { alert('A exclusão precisa do nome de quem está excluindo.'); return false; }
+  f.excluido_por.value = quem;
+  f.motivo.value = (prompt('Motivo da exclusão (opcional):') || '').trim();
+  return true;
+}
+</script>
 {% endblock %}
