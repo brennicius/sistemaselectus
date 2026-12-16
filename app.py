@@ -4712,6 +4712,7 @@ def _consumo_insumos_periodo(db, pdv, desde, ate=None):
 
 @app.route('/pedidos')
 def pedidos_lista():
+    return redirect(url_for('oc_lista'))  # substituído por Pedidos de Compra (16/12/2026)
     from datetime import datetime as _dt
     db = get_db()
     pedidos = db.execute('''
@@ -6801,6 +6802,10 @@ acesso.init_app(app)
 import financeiro
 financeiro.init_app(app, get_db)
 movimentos.init_app(app, get_db)
+
+import compras_pedidos as _oc
+_oc.register(app, get_db)
+
 
 if __name__ == '__main__':
     import webbrowser, threading

@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% block title %}Conferir pedido #{{ ped.id }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="bi bi-clipboard-check me-2"></i>Conferir entrega · pedido #{{ ped.id }} · {{ ped.fornecedor }}</h1>
+  <p class="mb-0">Digite o que <strong>chegou de fato</strong> e o preço que está na nota. Se estiver igual ao pedido, é só deixar como está.
+  Ao confirmar, a mercadoria entra no estoque {{ 'da Cozinha/Central' if ped.tipo == 'insumos' else 'Central' }} e as diferenças vão para revisão do comprador.</p>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
+{% endwith %}
+
+<form method="post" onsubmit="return confirm('Confirmar a entrada deste pedido no estoque?')">
+<div class="card shadow-sm mb-3"><div class="card-body">
+  <div class="row g-3">
+    <div class="col-md-4">
+      <label class="form-label fw-semibold" for="recebido_por">Quem está conferindo</label>
+      <input type="text" id="recebido_por" name="recebido_por" class="form-control" required>
+    </div>
+    <div class="col-md-3">
+      <label class="form-label fw-semibold" for="nf_numero">Nº da nota fiscal</label>
+      <input type="text" id="nf_numero" name="nf_numero" class="form-control">
+    </div>
+    <div class="col-md-5">
+      <label class="form-label fw-semibold" for="obs_recebimento">Observação da entrega</label>
+      <input type="text" id="obs_recebimento" name="obs_recebimento" class="form-control" placeholder="ex: caixa amassada, chegou às 14h">
+    </div>
+  </div>
+</div></div>
+
+<div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
+<table class="table table-sm align-middle mb-0">
+  <thead class="table-dark"><tr>
+    <th>Produto</th><th>Unid.</th><th class="text-end">Pedido</th><th class="text-end">Preço pedido</th>
+    <th style="width:120px">Chegou</th><th style="width:130px">Preço na nota (R$)</th><th>Observação</th>
+  </tr></thead>
+  <tbody>
+  {% for it in itens %}
+    <tr>
+      <td class="fw-semibold">{{ it.nome }}</td>
+      <td>{{ it.unidade or '' }}</td>
+      <td class="text-end">{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }}</td>
+      <td class="text-end">{{ it.preco_unit|brl if it.preco_unit is not none else '—' }}</td>
+      <td><input name="rec_{{ it.id }}" class="form-control form-control-sm text-end chk" inputmode="decimal"
+                 data-ref="{{ it.qtd_pedida }}" value="{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }}" aria-label="Quantidade que chegou de {{ it.nome }}"></td>
+      <td><input name="preco_{{ it.id }}" class="form-control form-control-sm text-end chk" inputmode="decimal"
+                 data-ref="{{ it.preco_unit if it.preco_unit is not none else '' }}"
+                 value="{{ ('%.2f'|format(it.preco_unit)).replace('.', ',') if it.preco_unit is not none else '' }}" aria-label="Preço na nota de {{ it.nome }}"></td>
+      <td><input name="obs_{{ it.id }}" class="form-control form-control-sm" aria-label="Observação de {{ it.nome }}"></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div></div>
+
+<div class="d-flex gap-2 mt-3">
+  <button class="btn btn-primary"><i class="bi bi-box-arrow-in-down me-1"></i>Confirmar entrada no estoque</button>
+  <a href="{{ url_for('oc_ver', pid=ped.id) }}" class="btn btn-outline-secondary">Cancelar</a>
+</div>
+</form>
+<script>
+const num = s => { s = (s || '').toString().trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? null : v; };
+document.querySelectorAll('.chk').forEach(i => {
+  const f = () => { const r = num(i.dataset.ref), v = num(i.value);
+    i.classList.toggle('is-invalid', r !== null && v !== null && Math.abs(r - v) > 0.005); };
+  i.addEventListener('input', f); f();
+});
+</script>
+{% endblock %}

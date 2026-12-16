@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}Pedido #{{ ped.id }}{% endblock %}
+{% block content %}
+<div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-receipt me-2"></i>Pedido #{{ ped.id }} · {{ ped.fornecedor }}</h1>
+    <p class="mb-0">{{ TIPOS[ped.tipo] }} · {{ STATUS[ped.status] }}
+      {% if ped.data_pedido %} · pedido em {{ ped.data_pedido[8:10] }}/{{ ped.data_pedido[5:7] }}{% endif %}
+      {% if ped.data_prevista %} · chegada prevista {{ ped.data_prevista[8:10] }}/{{ ped.data_prevista[5:7] }}{% endif %}</p>
+  </div>
+  <div class="d-flex gap-2 flex-wrap">
+    {% if ped.status == 'aberto' %}
+      <a href="{{ url_for('oc_conferir', pid=ped.id) }}" class="btn btn-primary"><i class="bi bi-clipboard-check me-1"></i>Conferir entrega</a>
+      <a href="{{ url_for('oc_editar', pid=ped.id) }}" class="btn btn-outline-secondary"><i class="bi bi-pencil me-1"></i>Editar</a>
+      <form method="post" action="{{ url_for('oc_excluir', pid=ped.id) }}" onsubmit="return confirm('Excluir o pedido #{{ ped.id }}?')">
+        <button class="btn btn-outline-danger"><i class="bi bi-trash"></i></button>
+      </form>
+    {% elif ped.tipo == 'revenda' %}
+      <a href="{{ url_for('oc_separacao', pid=ped.id) }}" class="btn btn-success"><i class="bi bi-boxes me-1"></i>{{ 'Ver separação' if ped.status == 'separado' else 'Separar por PDV' }}</a>
+    {% endif %}
+    <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i></button>
+  </div>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
+{% endwith %}
+
+{% if ped.obs %}<p class="text-muted"><i class="bi bi-chat-left-text me-1"></i>{{ ped.obs }}</p>{% endif %}
+{% if ped.recebido_em %}
+<p class="small mb-2"><i class="bi bi-person-check me-1"></i>Conferido por <strong>{{ ped.recebido_por }}</strong> em {{ ped.recebido_em[8:10] }}/{{ ped.recebido_em[5:7] }} {{ ped.recebido_em[11:16] }}
+  {% if ped.nf_numero %} · NF {{ ped.nf_numero }}{% endif %}{% if ped.obs_recebimento %} · {{ ped.obs_recebimento }}{% endif %}</p>
+{% endif %}
+{% if ped.separado_em %}
+<p class="small mb-2"><i class="bi bi-truck me-1"></i>Separado por <strong>{{ ped.separado_por }}</strong> em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}</p>
+{% endif %}
+
+{% set rec = ped.status != 'aberto' %}
+<div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
+<table class="table table-sm align-middle mb-0">
+  <thead class="table-dark"><tr>
+    <th>Produto</th><th>Unid.</th>
+    {% for d in destinos %}<th class="text-center">{{ d }}</th>{% endfor %}
+    <th class="text-end">Qtd pedida</th><th class="text-end">Preço unit.</th><th class="text-end">Total</th>
+    {% if rec %}<th class="text-end">Qtd recebida</th><th class="text-end">Preço NF</th><th class="text-end">Total NF</th>{% endif %}
+  </tr></thead>
+  <tbody>
+  {% set ns = namespace(tp=0, tn=0) %}
+  {% for it in itens %}
+    {% set ns.tp = ns.tp + it.total_pedido %}{% set ns.tn = ns.tn + (it.total_nf or 0) %}
+    <tr class="{{ 'table-danger' if (it.div_qtd or it.div_preco) and not it.revisado else '' }}">
+      <td class="fw-semibold">{{ it.nome }}{% if it.obs_conf %}<div class="small text-muted">{{ it.obs_conf }}</div>{% endif %}</td>
+      <td>{{ it.unidade or '' }}</td>
+      {% for d in destinos %}<td class="text-center">{{ ('%g'|format(it.dist[d].qtd_pedida)).replace('.', ',') if d in it.dist else '' }}</td>{% endfor %}
+      <td class="text-end">{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }}</td>
+      <td class="text-end">{{ it.preco_unit|brl if it.preco_unit is not none else '—' }}</td>
+      <td class="text-end">{{ it.total_pedido|brl }}</td>
+      {% if rec %}
+      <td class="text-end {{ 'text-danger fw-bold' if it.div_qtd }}">{{ ('%g'|format(it.qtd_recebida or 0)).replace('.', ',') }}</td>
+      <td class="text-end {{ 'text-danger fw-bold' if it.div_preco }}">{{ it.preco_nf|brl if it.preco_nf is not none else '—' }}</td>
+      <td class="text-end">{{ (it.total_nf or 0)|brl }}</td>
+      {% endif %}
+    </tr>
+  {% endfor %}
+  </tbody>
+  <tfoot><tr class="table-light fw-bold">
+    <td colspan="{{ 4 + destinos|length }}">Total</td>
+    <td class="text-end">{{ ns.tp|brl }}</td>
+    {% if rec %}<td colspan="2"></td><td class="text-end">{{ ns.tn|brl }}</td>{% endif %}
+  </tr></tfoot>
+</table>
+</div></div></div>
+{% if rec %}<p class="small text-muted mt-2">Linhas vermelhas = chegou diferente do pedido (aparecem nos alertas do comprador até serem revisadas).</p>{% endif %}
+{% endblock %}

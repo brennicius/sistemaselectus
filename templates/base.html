@@ -158,10 +158,16 @@
     <a href="{{ url_for('ep_lista') }}" class="{{ 'active' if 'ep_' in request.endpoint }}">
       <i class="bi bi-box-arrow-in-down"></i> Entrada Produtos
     </a>
-    <a href="{{ url_for('pedidos_lista') }}" class="{{ 'active' if 'pedidos' in request.endpoint }}" style="justify-content:space-between">
-      <span><i class="bi bi-cart3 me-2"></i>Lançamento de Pedidos</span>
-      {% if n_pedidos_abertos > 0 %}<span class="badge bg-warning text-dark">{{ n_pedidos_abertos }}</span>{% endif %}
+    <a href="{{ url_for('oc_lista') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('oc_') and request.endpoint != 'oc_divergencias' }}" style="justify-content:space-between">
+      <span><i class="bi bi-cart3 me-2"></i>Pedidos de Compra</span>
+      {% if n_oc_abertos > 0 %}<span class="badge bg-warning text-dark" title="Aguardando entrega">{{ n_oc_abertos }}</span>{% endif %}
     </a>
+    {% if n_oc_divergencias > 0 %}
+    <a href="{{ url_for('oc_divergencias') }}" class="{{ 'active' if request.endpoint == 'oc_divergencias' }}" style="justify-content:space-between;padding-left:2.5rem">
+      <span><i class="bi bi-exclamation-triangle me-2"></i>Divergências</span>
+      <span class="badge bg-danger">{{ n_oc_divergencias }}</span>
+    </a>
+    {% endif %}
     {% set estoque_open = request.endpoint in ('alertas', 'estoque_cozinha', 'estoque_central_pagina', 'estoque_outros', 'estoque_historico', 'estoque_pdv', 'estoque_consolidado', 'estoque_semana', 'estoque_reposicao') %}
     {% set revenda_open = request.endpoint in ('estoque_pdv', 'estoque_consolidado', 'estoque_semana', 'estoque_reposicao') %}
     <button class="sidebar-group-toggle d-flex align-items-center justify-content-between w-100"

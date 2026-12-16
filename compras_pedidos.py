@@ -1,0 +1,427 @@
+"""Pedidos de Compra: pedido com itens divididos por destino, conferência pelo
+estoque, alertas de divergência para o comprador e separação por PDV."""
+from datetime import datetime
+from flask import render_template, request, redirect, url_for, flash, jsonify
+
+TIPOS = {'insumos': 'Insumos (cozinha)', 'revenda': 'Revenda (PDVs)'}
+DESTINOS = {
+    'insumos': ['Cozinha', 'Central'],
+    'revenda': ['Amaro', 'Amaro 2', 'Portugues', 'Izabel', 'Agnus', 'CRIS',
+                'Bahia', 'Aeroporto', 'Central'],
+}
+STATUS = {'aberto': 'Aguardando entrega', 'recebido': 'Recebido',
+          'separado': 'Separado / expedido'}
+TOL = 0.005  # diferença mínima para contar divergência
+
+
+def _f(v):
+    v = (v or '').strip().replace('R$', '').strip()
+    if ',' in v:
+        v = v.replace('.', '').replace(',', '.')
+    try:
+        return float(v)
+    except ValueError:
+        return None
+
+
+def init_tables(db):
+    db.executescript('''
+        CREATE TABLE IF NOT EXISTS oc_pedidos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tipo TEXT NOT NULL,
+            fornecedor TEXT NOT NULL,
+            data_pedido TEXT,
+            data_prevista TEXT,
+            status TEXT NOT NULL DEFAULT 'aberto',
+            obs TEXT,
+            nf_numero TEXT,
+            recebido_por TEXT,
+            recebido_em TEXT,
+            obs_recebimento TEXT,
+            separado_por TEXT,
+            separado_em TEXT,
+            criado_em TEXT DEFAULT (datetime('now','localtime'))
+        );
+        CREATE TABLE IF NOT EXISTS oc_itens (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pedido_id INTEGER NOT NULL REFERENCES oc_pedidos(id) ON DELETE CASCADE,
+            ref_id INTEGER,
+            nome TEXT NOT NULL,
+            unidade TEXT,
+            qtd_pedida REAL NOT NULL DEFAULT 0,
+            preco_unit REAL,
+            qtd_recebida REAL,
+            preco_nf REAL,
+            obs_conf TEXT,
+            revisado INTEGER NOT NULL DEFAULT 0,
+            revisado_em TEXT,
+            obs_revisao TEXT
+        );
+        CREATE TABLE IF NOT EXISTS oc_distrib (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            item_id INTEGER NOT NULL REFERENCES oc_itens(id) ON DELETE CASCADE,
+            destino TEXT NOT NULL,
+            qtd_pedida REAL NOT NULL DEFAULT 0,
+            qtd_separada REAL
+        );
+    ''')
+    db.commit()
+
+
+def _divergente(it):
+    if it['qtd_recebida'] is None:
+        return False
+    if abs((it['qtd_recebida'] or 0) - (it['qtd_pedida'] or 0)) > TOL:
+        return True
+    if it['preco_nf'] is not None and it['preco_unit'] is not None \
+            and abs(it['preco_nf'] - it['preco_unit']) > TOL:
+        return True
+    return False
+
+
+def contar_divergencias(db):
+    try:
+        rows = db.execute('''SELECT i.* FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
+                             WHERE p.status!='aberto' AND i.revisado=0''').fetchall()
+    except Exception:
+        return 0
+    return sum(1 for r in rows if _divergente(r))
+
+
+def _produtos(db, tipo):
+    if tipo == 'insumos':
+        rows = db.execute('''SELECT id, nome, unidade_compra AS unidade, preco_compra AS preco,
+                                    fornecedor FROM insumos
+                             WHERE produto_vinculado_id IS NULL ORDER BY nome COLLATE NOCASE''').fetchall()
+    else:
+        rows = db.execute('''SELECT id, nome, unidade, preco, fornecedor FROM estoque_revenda
+                             WHERE pdv='Central' AND ativo=1 ORDER BY nome COLLATE NOCASE''').fetchall()
+    return [dict(r) for r in rows]
+
+
+def _carregar(db, pid):
+    ped = db.execute('SELECT * FROM oc_pedidos WHERE id=?', (pid,)).fetchone()
+    if not ped:
+        return None, []
+    itens = []
+    for it in db.execute('SELECT * FROM oc_itens WHERE pedido_id=? ORDER BY id', (pid,)).fetchall():
+        d = dict(it)
+        d['dist'] = {r['destino']: dict(r) for r in
+                     db.execute('SELECT * FROM oc_distrib WHERE item_id=?', (it['id'],)).fetchall()}
+        d['total_pedido'] = (d['qtd_pedida'] or 0) * (d['preco_unit'] or 0)
+        d['total_nf'] = (None if d['qtd_recebida'] is None else
+                         (d['qtd_recebida'] or 0) * (d['preco_nf'] if d['preco_nf'] is not None
+                                                     else (d['preco_unit'] or 0)))
+        d['div_qtd'] = d['qtd_recebida'] is not None and abs((d['qtd_recebida'] or 0) - d['qtd_pedida']) > TOL
+        d['div_preco'] = (d['preco_nf'] is not None and d['preco_unit'] is not None
+                          and abs(d['preco_nf'] - d['preco_unit']) > TOL)
+        itens.append(d)
+    return ped, itens
+
+
+def _salvar_itens(db, pid, tipo, form):
+    """Lê as linhas do formulário (item_ref[], item_nome[], ... e dest_<destino>[])."""
+    db.execute('DELETE FROM oc_distrib WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
+    db.execute('DELETE FROM oc_itens WHERE pedido_id=?', (pid,))
+    refs = form.getlist('item_ref')
+    nomes = form.getlist('item_nome')
+    unids = form.getlist('item_unid')
+    precos = form.getlist('item_preco')
+    dests = DESTINOS[tipo]
+    qtds = {d: form.getlist('dest_' + d) for d in dests}
+    n = 0
+    for i, nome in enumerate(nomes):
+        nome = (nome or '').strip()
+        if not nome:
+            continue
+        por_dest = {d: (_f(qtds[d][i]) if i < len(qtds[d]) else None) or 0 for d in dests}
+        total = sum(por_dest.values())
+        if total <= 0:
+            continue
+        ref = refs[i].strip() if i < len(refs) else ''
+        cur = db.execute('''INSERT INTO oc_itens (pedido_id, ref_id, nome, unidade, qtd_pedida, preco_unit)
+                            VALUES (?,?,?,?,?,?)''',
+                         (pid, int(ref) if ref.isdigit() else None, nome,
+                          (unids[i] if i < len(unids) else '') or None, total,
+                          _f(precos[i]) if i < len(precos) else None))
+        iid = cur.lastrowid
+        for d, q in por_dest.items():
+            if q > 0:
+                db.execute('INSERT INTO oc_distrib (item_id, destino, qtd_pedida) VALUES (?,?,?)', (iid, d, q))
+        n += 1
+    return n
+
+
+def register(app, get_db):
+
+    @app.context_processor
+    def _oc_ctx():
+        try:
+            db = get_db()
+            init_tables(db)
+            n = contar_divergencias(db)
+            na = db.execute("SELECT COUNT(*) FROM oc_pedidos WHERE status='aberto'").fetchone()[0]
+            db.close()
+        except Exception:
+            n, na = 0, 0
+        return dict(n_oc_divergencias=n, n_oc_abertos=na)
+
+    @app.route('/compras-pedidos')
+    def oc_lista():
+        db = get_db(); init_tables(db)
+        tipo = request.args.get('tipo', '')
+        status = request.args.get('status', '')
+        sql = '''SELECT p.*, (SELECT COUNT(*) FROM oc_itens i WHERE i.pedido_id=p.id) AS n_itens,
+                        (SELECT SUM(qtd_pedida*COALESCE(preco_unit,0)) FROM oc_itens i WHERE i.pedido_id=p.id) AS total
+                 FROM oc_pedidos p WHERE 1=1'''
+        args = []
+        if tipo in TIPOS:
+            sql += ' AND p.tipo=?'; args.append(tipo)
+        if status in STATUS:
+            sql += ' AND p.status=?'; args.append(status)
+        sql += " ORDER BY CASE p.status WHEN 'aberto' THEN 0 WHEN 'recebido' THEN 1 ELSE 2 END, p.data_prevista, p.id DESC"
+        peds = [dict(r) for r in db.execute(sql, args).fetchall()]
+        for p in peds:
+            its = db.execute('SELECT * FROM oc_itens WHERE pedido_id=?', (p['id'],)).fetchall()
+            p['n_div'] = sum(1 for it in its if _divergente(it) and not it['revisado'])
+        ndiv = contar_divergencias(db)
+        db.close()
+        return render_template('oc_lista.html', pedidos=peds, TIPOS=TIPOS, STATUS=STATUS,
+                               tipo=tipo, status=status, ndiv=ndiv,
+                               hoje=datetime.now().strftime('%Y-%m-%d'))
+
+    @app.route('/compras-pedidos/novo/<tipo>', methods=['GET', 'POST'])
+    def oc_novo(tipo):
+        if tipo not in TIPOS:
+            return redirect(url_for('oc_lista'))
+        db = get_db(); init_tables(db)
+        if request.method == 'POST':
+            f = request.form
+            cur = db.execute('''INSERT INTO oc_pedidos (tipo, fornecedor, data_pedido, data_prevista, obs)
+                                VALUES (?,?,?,?,?)''',
+                             (tipo, f.get('fornecedor', '').strip(), f.get('data_pedido') or None,
+                              f.get('data_prevista') or None, f.get('obs', '').strip()))
+            pid = cur.lastrowid
+            n = _salvar_itens(db, pid, tipo, f)
+            if n == 0:
+                db.rollback(); db.close()
+                flash('Inclua pelo menos um produto com quantidade.', 'danger')
+                return redirect(url_for('oc_novo', tipo=tipo))
+            db.commit(); db.close()
+            flash(f'Pedido #{pid} lançado com {n} produto(s).', 'success')
+            return redirect(url_for('oc_ver', pid=pid))
+        prods = _produtos(db, tipo)
+        db.close()
+        return render_template('oc_form.html', tipo=tipo, TIPOS=TIPOS, destinos=DESTINOS[tipo],
+                               produtos=prods, ped=None, itens=[],
+                               hoje=datetime.now().strftime('%Y-%m-%d'))
+
+    @app.route('/compras-pedidos/<int:pid>/editar', methods=['GET', 'POST'])
+    def oc_editar(pid):
+        db = get_db(); init_tables(db)
+        ped, itens = _carregar(db, pid)
+        if not ped:
+            db.close(); return redirect(url_for('oc_lista'))
+        if ped['status'] != 'aberto':
+            db.close()
+            flash('Pedido já recebido não pode ser editado.', 'warning')
+            return redirect(url_for('oc_ver', pid=pid))
+        if request.method == 'POST':
+            f = request.form
+            db.execute('UPDATE oc_pedidos SET fornecedor=?, data_pedido=?, data_prevista=?, obs=? WHERE id=?',
+                       (f.get('fornecedor', '').strip(), f.get('data_pedido') or None,
+                        f.get('data_prevista') or None, f.get('obs', '').strip(), pid))
+            n = _salvar_itens(db, pid, ped['tipo'], f)
+            db.commit(); db.close()
+            flash(f'Pedido #{pid} atualizado ({n} produto(s)).', 'success')
+            return redirect(url_for('oc_ver', pid=pid))
+        prods = _produtos(db, ped['tipo'])
+        db.close()
+        return render_template('oc_form.html', tipo=ped['tipo'], TIPOS=TIPOS,
+                               destinos=DESTINOS[ped['tipo']], produtos=prods, ped=ped, itens=itens,
+                               hoje=datetime.now().strftime('%Y-%m-%d'))
+
+    @app.route('/compras-pedidos/<int:pid>')
+    def oc_ver(pid):
+        db = get_db(); init_tables(db)
+        ped, itens = _carregar(db, pid)
+        db.close()
+        if not ped:
+            return redirect(url_for('oc_lista'))
+        usados = [d for d in DESTINOS[ped['tipo']] if any(d in it['dist'] for it in itens)]
+        return render_template('oc_ver.html', ped=ped, itens=itens, TIPOS=TIPOS, STATUS=STATUS,
+                               destinos=usados)
+
+    @app.route('/compras-pedidos/<int:pid>/excluir', methods=['POST'])
+    def oc_excluir(pid):
+        db = get_db()
+        ped = db.execute('SELECT status FROM oc_pedidos WHERE id=?', (pid,)).fetchone()
+        if ped and ped['status'] == 'aberto':
+            db.execute('DELETE FROM oc_distrib WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
+            db.execute('DELETE FROM oc_itens WHERE pedido_id=?', (pid,))
+            db.execute('DELETE FROM oc_pedidos WHERE id=?', (pid,))
+            db.commit()
+            flash(f'Pedido #{pid} excluído.', 'success')
+        else:
+            flash('Só é possível excluir pedido que ainda não foi recebido.', 'warning')
+        db.close()
+        return redirect(url_for('oc_lista'))
+
+    # ── Conferência / entrada (pessoal do estoque) ─────────────────────────
+    @app.route('/compras-pedidos/<int:pid>/conferir', methods=['GET', 'POST'])
+    def oc_conferir(pid):
+        db = get_db(); init_tables(db)
+        ped, itens = _carregar(db, pid)
+        if not ped:
+            db.close(); return redirect(url_for('oc_lista'))
+        if ped['status'] != 'aberto':
+            db.close()
+            flash('Este pedido já foi conferido.', 'info')
+            return redirect(url_for('oc_ver', pid=pid))
+        if request.method == 'POST':
+            f = request.form
+            quem = f.get('recebido_por', '').strip()
+            if not quem:
+                db.close()
+                flash('Informe quem está conferindo.', 'danger')
+                return redirect(url_for('oc_conferir', pid=pid))
+            agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+            for it in itens:
+                q = _f(f.get(f'rec_{it["id"]}'))
+                p = _f(f.get(f'preco_{it["id"]}'))
+                q = 0 if q is None else q
+                db.execute('UPDATE oc_itens SET qtd_recebida=?, preco_nf=?, obs_conf=? WHERE id=?',
+                           (q, p if p is not None else it['preco_unit'],
+                            f.get(f'obs_{it["id"]}', '').strip() or None, it['id']))
+                _entrada_estoque(db, ped, it, q, agora)
+            db.execute('''UPDATE oc_pedidos SET status='recebido', recebido_por=?, recebido_em=?,
+                          nf_numero=?, obs_recebimento=? WHERE id=?''',
+                       (quem, agora, f.get('nf_numero', '').strip() or None,
+                        f.get('obs_recebimento', '').strip() or None, pid))
+            db.commit()
+            _, novos = _carregar(db, pid)
+            db.close()
+            ndiv = sum(1 for it in novos if it['div_qtd'] or it['div_preco'])
+            if ndiv:
+                flash(f'Entrada registrada. {ndiv} item(ns) com divergência foram enviados para revisão do comprador.', 'warning')
+            else:
+                flash('Entrada registrada. Tudo conferido sem divergência.', 'success')
+            if ped['tipo'] == 'revenda':
+                return redirect(url_for('oc_separacao', pid=pid))
+            return redirect(url_for('oc_ver', pid=pid))
+        db.close()
+        return render_template('oc_conferir.html', ped=ped, itens=itens, TIPOS=TIPOS,
+                               agora=datetime.now().strftime('%Y-%m-%d %H:%M'))
+
+    def _entrada_estoque(db, ped, it, qtd_rec, agora):
+        if not it['ref_id'] or qtd_rec <= 0:
+            return
+        obs = f'Pedido de compra #{ped["id"]} ({ped["fornecedor"]})'
+        if ped['tipo'] == 'insumos':
+            ins = db.execute('SELECT estoque_atual, estoque_central, fator_conversao FROM insumos WHERE id=?',
+                             (it['ref_id'],)).fetchone()
+            if not ins:
+                return
+            fator = ins['fator_conversao'] or 1
+            ped_tot = it['qtd_pedida'] or 0
+            q_coz = (it['dist'].get('Cozinha', {}).get('qtd_pedida') or 0)
+            prop_coz = (q_coz / ped_tot) if ped_tot else 1
+            add_coz = qtd_rec * prop_coz * fator
+            add_cen = qtd_rec * (1 - prop_coz) * fator
+            coz0, cen0 = ins['estoque_atual'] or 0, ins['estoque_central'] or 0
+            db.execute('UPDATE insumos SET estoque_atual=?, estoque_central=? WHERE id=?',
+                       (round(coz0 + add_coz, 4), round(cen0 + add_cen, 4), it["ref_id"]))
+            db.execute('''INSERT INTO insumo_ajuste_log (insumo_id, data, estoque_cozinha_antes, estoque_central_antes,
+                          estoque_cozinha_depois, estoque_central_depois, obs) VALUES (?,?,?,?,?,?,?)''',
+                       (it['ref_id'], agora[:10], coz0, cen0, coz0 + add_coz, cen0 + add_cen, obs))
+        else:
+            db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)+? WHERE id=?',
+                       (qtd_rec, it['ref_id']))
+
+    # ── Separação por PDV (revenda) ────────────────────────────────────────
+    @app.route('/compras-pedidos/<int:pid>/separacao', methods=['GET', 'POST'])
+    def oc_separacao(pid):
+        db = get_db(); init_tables(db)
+        ped, itens = _carregar(db, pid)
+        if not ped or ped['tipo'] != 'revenda':
+            db.close(); return redirect(url_for('oc_lista'))
+        if ped['status'] == 'aberto':
+            db.close()
+            flash('Confira a entrega antes de separar.', 'warning')
+            return redirect(url_for('oc_conferir', pid=pid))
+        destinos = [d for d in DESTINOS['revenda'] if any(d in it['dist'] for it in itens)]
+        # sugestão: proporcional ao que chegou
+        for it in itens:
+            rec = it['qtd_recebida'] or 0
+            ped_tot = it['qtd_pedida'] or 0
+            for d, dist in it['dist'].items():
+                if dist['qtd_separada'] is not None:
+                    dist['sugestao'] = dist['qtd_separada']
+                elif ped_tot and rec < ped_tot - TOL:
+                    dist['sugestao'] = round(dist['qtd_pedida'] * rec / ped_tot, 2)
+                else:
+                    dist['sugestao'] = dist['qtd_pedida']
+        if request.method == 'POST':
+            if ped['status'] == 'separado':
+                db.close()
+                flash('Separação já foi confirmada.', 'info')
+                return redirect(url_for('oc_separacao', pid=pid))
+            f = request.form
+            quem = f.get('separado_por', '').strip()
+            if not quem:
+                db.close()
+                flash('Informe quem fez a separação.', 'danger')
+                return redirect(url_for('oc_separacao', pid=pid))
+            for it in itens:
+                saida = 0
+                for d, dist in it['dist'].items():
+                    q = _f(f.get(f'sep_{dist["id"]}'))
+                    q = dist['sugestao'] if q is None else q
+                    db.execute('UPDATE oc_distrib SET qtd_separada=? WHERE id=?', (q, dist['id']))
+                    if d != 'Central':
+                        saida += q
+                if it['ref_id'] and saida > 0:
+                    db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
+                               (saida, it['ref_id']))
+            db.execute("UPDATE oc_pedidos SET status='separado', separado_por=?, separado_em=? WHERE id=?",
+                       (quem, datetime.now().strftime('%Y-%m-%d %H:%M'), pid))
+            db.commit(); db.close()
+            flash('Separação confirmada. A saída para os PDVs foi tirada do Estoque Central.', 'success')
+            return redirect(url_for('oc_ver', pid=pid))
+        db.close()
+        return render_template('oc_separacao.html', ped=ped, itens=itens, destinos=destinos, TIPOS=TIPOS)
+
+    # ── Alertas de divergência (comprador) ─────────────────────────────────
+    @app.route('/compras-pedidos/divergencias')
+    def oc_divergencias():
+        db = get_db(); init_tables(db)
+        ver_todas = request.args.get('todas') == '1'
+        rows = db.execute('''SELECT i.*, p.fornecedor, p.tipo, p.recebido_em, p.recebido_por, p.nf_numero
+                             FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
+                             WHERE p.status!='aberto' ORDER BY p.recebido_em DESC, i.id''').fetchall()
+        lista = []
+        for r in rows:
+            if not _divergente(r):
+                continue
+            if r['revisado'] and not ver_todas:
+                continue
+            d = dict(r)
+            d['dif_qtd'] = (r['qtd_recebida'] or 0) - (r['qtd_pedida'] or 0)
+            d['dif_preco'] = (None if r['preco_nf'] is None or r['preco_unit'] is None
+                              else r['preco_nf'] - r['preco_unit'])
+            d['impacto'] = ((r['qtd_recebida'] or 0) * (r['preco_nf'] if r['preco_nf'] is not None else (r['preco_unit'] or 0))
+                            - (r['qtd_pedida'] or 0) * (r['preco_unit'] or 0))
+            lista.append(d)
+        db.close()
+        return render_template('oc_divergencias.html', itens=lista, ver_todas=ver_todas, TIPOS=TIPOS)
+
+    @app.route('/compras-pedidos/item/<int:iid>/revisar', methods=['POST'])
+    def oc_revisar(iid):
+        db = get_db()
+        db.execute('UPDATE oc_itens SET revisado=1, revisado_em=?, obs_revisao=? WHERE id=?',
+                   (datetime.now().strftime('%Y-%m-%d %H:%M'), request.form.get('obs', '').strip() or None, iid))
+        db.commit(); db.close()
+        if request.headers.get('X-Requested-With') == 'fetch':
+            return jsonify(ok=True)
+        flash('Divergência marcada como revisada.', 'success')
+        return redirect(request.referrer or url_for('oc_divergencias'))

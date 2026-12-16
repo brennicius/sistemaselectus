@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+{% block title %}{{ 'Editar' if ped else 'Novo' }} Pedido de {{ 'Insumos' if tipo == 'insumos' else 'Revenda' }}{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="bi bi-cart-plus me-2"></i>{{ 'Editar pedido #' ~ ped.id if ped else 'Novo pedido' }} · {{ TIPOS[tipo] }}</h1>
+  <p class="mb-0">Escolha o produto, informe o preço unitário e a quantidade de cada destino. O total é calculado sozinho.</p>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
+{% endwith %}
+
+<form method="post" id="frm">
+<div class="card shadow-sm mb-3"><div class="card-body">
+  <div class="row g-3">
+    <div class="col-md-4">
+      <label class="form-label fw-semibold" for="fornecedor">Fornecedor</label>
+      <input type="text" id="fornecedor" name="fornecedor" class="form-control" required list="forn_list"
+             value="{{ ped.fornecedor if ped else '' }}" placeholder="ex: Atacadão">
+      <datalist id="forn_list">
+        {% for f in produtos|map(attribute='fornecedor')|select|unique|sort %}<option value="{{ f }}">{% endfor %}
+      </datalist>
+    </div>
+    <div class="col-md-2">
+      <label class="form-label fw-semibold" for="data_pedido">Data do pedido</label>
+      <input type="date" id="data_pedido" name="data_pedido" class="form-control" value="{{ ped.data_pedido if ped else hoje }}">
+    </div>
+    <div class="col-md-2">
+      <label class="form-label fw-semibold" for="data_prevista">Chegada prevista</label>
+      <input type="date" id="data_prevista" name="data_prevista" class="form-control" value="{{ ped.data_prevista if ped and ped.data_prevista else '' }}">
+    </div>
+    <div class="col-md-4">
+      <label class="form-label fw-semibold" for="obs">Observação</label>
+      <input type="text" id="obs" name="obs" class="form-control" value="{{ ped.obs if ped and ped.obs else '' }}">
+    </div>
+  </div>
+</div></div>
+
+<datalist id="prod_list">
+  {% for p in produtos %}<option value="{{ p.nome }}">{% endfor %}
+</datalist>
+
+<div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
+<table class="table table-sm align-middle mb-0" id="tab">
+  <thead class="table-dark">
+    <tr>
+      <th style="min-width:260px">Produto</th>
+      <th style="width:70px">Unid.</th>
+      <th style="width:110px">Preço unit. (R$)</th>
+      {% for d in destinos %}<th class="text-center" style="width:80px">{{ d }}</th>{% endfor %}
+      <th class="text-end" style="width:80px">Qtd total</th>
+      <th class="text-end" style="width:110px">Total (R$)</th>
+      <th style="width:36px"></th>
+    </tr>
+  </thead>
+  <tbody id="linhas"></tbody>
+  <tfoot>
+    <tr class="table-light fw-bold">
+      <td colspan="{{ 3 + destinos|length }}">
+        <button type="button" class="btn btn-sm btn-outline-primary" onclick="addLinha()"><i class="bi bi-plus-lg me-1"></i>Adicionar produto</button>
+      </td>
+      <td class="text-end" id="tot_qtd">0</td>
+      <td class="text-end" id="tot_val">R$ 0,00</td>
+      <td></td>
+    </tr>
+  </tfoot>
+</table>
+</div></div></div>
+
+<div class="d-flex gap-2 mt-3">
+  <button class="btn btn-primary"><i class="bi bi-check-lg me-1"></i>Salvar pedido</button>
+  <a href="{{ url_for('oc_ver', pid=ped.id) if ped else url_for('oc_lista') }}" class="btn btn-outline-secondary">Cancelar</a>
+</div>
+</form>
+
+<style>
+#tab .nome{min-width:240px}#tab .unid{min-width:60px}#tab .preco{min-width:90px}#tab .q{min-width:64px}
+#tab th{white-space:nowrap}
+</style>
+<script>
+const PRODS = {{ produtos|tojson }};
+const DESTS = {{ destinos|tojson }};
+const ITENS = {{ itens|tojson }};
+const porNome = {}; PRODS.forEach(p => porNome[p.nome.toLowerCase()] = p);
+const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const num = s => { s = (s || '').toString().replace('R$','').trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
+let seq = 0;
+
+function addLinha(it) {
+  seq++;
+  const tr = document.createElement('tr');
+  let h = `<td><input name="item_nome" class="form-control form-control-sm nome" list="prod_list" placeholder="Digite para buscar…" value="${it ? it.nome.replace(/"/g,'&quot;') : ''}">
+           <input type="hidden" name="item_ref" class="ref" value="${it && it.ref_id ? it.ref_id : ''}"></td>
+           <td><input name="item_unid" class="form-control form-control-sm unid" value="${it && it.unidade ? it.unidade : ''}"></td>
+           <td><input name="item_preco" class="form-control form-control-sm preco text-end" inputmode="decimal" value="${it && it.preco_unit != null ? String(it.preco_unit).replace('.', ',') : ''}"></td>`;
+  DESTS.forEach(d => {
+    const q = it && it.dist[d] ? String(it.dist[d].qtd_pedida).replace('.', ',') : '';
+    h += `<td><input name="dest_${d}" class="form-control form-control-sm q text-center" inputmode="decimal" value="${q}" aria-label="${d}"></td>`;
+  });
+  h += `<td class="text-end qt">0</td><td class="text-end vt">R$ 0,00</td>
+        <td><button type="button" class="btn btn-sm btn-link text-danger p-0" title="Remover" onclick="this.closest('tr').remove();calc()"><i class="bi bi-x-lg"></i></button></td>`;
+  tr.innerHTML = h;
+  document.getElementById('linhas').appendChild(tr);
+  const nome = tr.querySelector('.nome');
+  nome.addEventListener('change', () => {
+    const p = porNome[nome.value.trim().toLowerCase()];
+    tr.querySelector('.ref').value = p ? p.id : '';
+    if (p) {
+      tr.querySelector('.unid').value = p.unidade || '';
+      if (!tr.querySelector('.preco').value && p.preco) tr.querySelector('.preco').value = String(p.preco).replace('.', ',');
+      const f = document.getElementById('fornecedor');
+      if (!f.value && p.fornecedor) f.value = p.fornecedor;
+    }
+    calc();
+  });
+  tr.querySelectorAll('input').forEach(i => i.addEventListener('input', calc));
+  calc();
+}
+
+function calc() {
+  let tq = 0, tv = 0;
+  document.querySelectorAll('#linhas tr').forEach(tr => {
+    let q = 0; tr.querySelectorAll('.q').forEach(i => q += num(i.value));
+    const v = q * num(tr.querySelector('.preco').value);
+    tr.querySelector('.qt').textContent = q.toLocaleString('pt-BR');
+    tr.querySelector('.vt').textContent = brl(v);
+    tq += q; tv += v;
+  });
+  document.getElementById('tot_qtd').textContent = tq.toLocaleString('pt-BR');
+  document.getElementById('tot_val').textContent = brl(tv);
+}
+
+if (ITENS.length) ITENS.forEach(addLinha); else for (let i = 0; i < 5; i++) addLinha();
+document.getElementById('frm').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
+</script>
+{% endblock %}
