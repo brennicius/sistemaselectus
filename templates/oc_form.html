@@ -6,7 +6,7 @@
   <p class="mb-0">{% if tipo == 'insumos' %}Escolha o fornecedor: os produtos dele aparecem na lista. Digite a <strong>quantidade a comprar</strong> de cada um (na unidade da coluna Unid.). Se Cozinha ou Central é decidido pelo estoque na hora da entrada.
   {% else %}Escolha o produto, informe o preço unitário e a quantidade de cada destino. O total é calculado sozinho.{% endif %}
   {% if tipo == 'cafe' %}<br>Insumos das máquinas de café, em <strong>pacotes</strong>. Na entrada vão para o estoque de café da Central; na separação, para cada PDV.{% endif %}
-  {% if tipo == 'revenda' %}<br>Embaixo de cada PDV: <b class="text-primary">P</b> = quantidade do planograma (PDV abastecido) · <b class="text-success">S</b> = venda estimada da semana (estudo da reestruturação).{% endif %}
+  {% if tipo == 'revenda' %}<br>Embaixo de cada PDV: <b class="text-primary">P</b> = quantidade do planograma (PDV abastecido) · <b class="text-success">S</b> = venda estimada da semana (estudo da reestruturação). Campo <span style="background:#e9ecef;padding:0 6px;border-radius:3px">cinza</span> = produto fora do planograma daquele PDV.{% endif %}
   {% if tipo != 'insumos' %}<br>Para comprar o total e dividir entre os PDVs só na separação, use a coluna <strong>Dividir depois</strong>.{% endif %}</p>
 </div>
 
@@ -104,6 +104,8 @@
 .ac-novo{color:#198754;font-weight:600}
 .ref-hint{font-size:.85rem;line-height:1.2;text-align:center;white-space:nowrap;margin-top:4px;display:flex;justify-content:center;gap:4px}
 .ref-hint:empty{display:none}
+input.fora-plan{background:#e9ecef;border-color:#ced4da}
+input.fora-plan:focus{background:#fff}
 .ref-hint b,.ref-hint i{font-weight:700;font-style:normal;padding:1px 6px;border-radius:4px}
 .ref-hint b{color:#0b5ed7;background:#e7f1ff}.ref-hint i{color:#146c43;background:#e6f4ea}
 tr.novo-prod td:first-child{background:#f0fff4}
@@ -240,12 +242,17 @@ function addLinha(it) {
   h += `<td class="text-end qt ${SEMDIV ? '' : 'd-none'}">0</td><td class="text-end vt">R$ 0,00</td>
         <td><button type="button" class="btn btn-sm btn-link text-danger p-0" title="Remover" onclick="this.closest('tr').remove();calc()"><i class="bi bi-x-lg"></i></button></td>`;
   tr.innerHTML = h;
+  if (typeof PDVS_PLAN === 'undefined') window.PDVS_PLAN = new Set(PRODS.flatMap(x => Object.keys(x.ref || {})));
   if (SEMDIV) DESTS.forEach(d => {
     const inp = tr.querySelector(`[name="dest_${d}"]`);
     if (inp) { const hint = document.createElement('div'); hint.className = 'ref-hint'; hint.dataset.pdv = d; inp.after(hint); }
   });
   const mostraRef = p => tr.querySelectorAll('.ref-hint').forEach(el => {
     const r = p && p.ref && p.ref[el.dataset.pdv];
+    const inp = el.previousElementSibling;
+    const fora = !!p && !r && PDVS_PLAN.has(el.dataset.pdv);
+    inp.classList.toggle('fora-plan', fora);
+    inp.title = fora ? 'Fora do planograma deste PDV' : '';
     if (!r) { el.innerHTML = ''; el.title = ''; return; }
     const f = v => v == null ? '–' : String(Math.round(v * 10) / 10).replace('.', ',');
     el.innerHTML = `<b>P ${f(r[0])}</b><i>S ${f(r[1])}</i>`;
