@@ -50,7 +50,7 @@
   </div>
   <span class="small text-muted" id="filtro_info"></span>
 </div>
-<div class="card shadow-sm" {% if tipo == 'insumos' %}style="max-width:1100px"{% endif %}><div class="card-body p-0"><div class="table-responsive">
+<div class="card shadow-sm" {% if tipo == 'insumos' %}style="max-width:1100px"{% endif %}><div class="card-body p-0"><div class="table-responsive tab-rolagem">
 <table class="table table-sm align-middle mb-0" id="tab">
   <thead class="table-dark">
     <tr>
@@ -91,6 +91,8 @@
 </form>
 
 <style>
+.tab-rolagem{max-height:calc(100vh - 130px);overflow:auto}
+#tab thead th{position:sticky;top:0;z-index:5}
 #tab .nome{min-width:240px}#tab .unid{min-width:60px}#tab .preco{min-width:90px}#tab .q{min-width:64px}
 #tab th{white-space:nowrap}
 .ac-box{position:absolute;z-index:1080;background:var(--bs-body-bg,#fff);border:1px solid #ced4da;border-radius:.375rem;
