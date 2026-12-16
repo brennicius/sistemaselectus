@@ -570,7 +570,7 @@ def register(app, get_db, cafe_insumos=None):
             db.close()
             flash('Confira a entrega antes de separar.', 'warning')
             return redirect(url_for('oc_conferir', pid=pid))
-        # sugestão: o que foi pedido para cada PDV (proporcional se chegou menos); sem divisão = em branco
+        # sugestão: o que foi pedido para cada PDV (proporcional se chegou menos); sem divisão = 0
         for it in itens:
             rec = it['qtd_recebida'] or 0
             ped_tot = it['qtd_pedida'] or 0
@@ -583,7 +583,7 @@ def register(app, get_db, cafe_insumos=None):
                 elif dist:
                     it['sug'][d] = round(dist['qtd_pedida'] * fator, 2)
                 else:
-                    it['sug'][d] = None
+                    it['sug'][d] = 0
         if request.method == 'POST':
             if ped['status'] == 'separado':
                 db.close()

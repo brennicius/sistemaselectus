@@ -6,7 +6,7 @@
     <h1><i class="bi bi-boxes me-2"></i>Separação por PDV · pedido #{{ ped.id }} · {{ ped.fornecedor }}</h1>
     <p class="mb-0">{% if ped.status == 'separado' %}Separação confirmada por {{ ped.separado_por }} em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }}.
     {% else %}Digite quanto vai para cada PDV. O que foi pedido já dividido vem preenchido (se chegou menos, na proporção);
-    o que foi comprado para <strong>dividir depois</strong> vem em branco. O que não for separado fica na Central.{% endif %}</p>
+    onde não há divisão vem 0 (é só digitar por cima). O que não for separado fica na Central.{% endif %}</p>
   </div>
   <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer me-1"></i>Imprimir</button>
 </div>
@@ -54,7 +54,7 @@
         {% if it.a_dividir > 0.005 %}<div class="small text-primary fw-normal">{{ ('%g'|format(it.a_dividir)).replace('.', ',') }} para dividir</div>{% endif %}</td>
       <td class="text-end">{{ ('%g'|format(it.qtd_recebida or 0)).replace('.', ',') }}</td>
       {% for d in pdvs %}
-      <td><input name="sep_{{ it.id }}_{{ d }}" class="form-control form-control-sm text-center q" style="min-width:60px" inputmode="decimal"
+      <td><input name="sep_{{ it.id }}_{{ d }}" class="form-control form-control-sm text-center q" style="min-width:60px" inputmode="decimal" onfocus="this.select()"
                  value="{{ ('%g'|format(it.sug[d])).replace('.', ',') if it.sug[d] is not none else '' }}" aria-label="{{ it.nome }} para {{ d }}"></td>
       {% endfor %}
       <td class="text-end fw-semibold sobra"></td>
