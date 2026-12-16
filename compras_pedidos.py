@@ -73,6 +73,9 @@ def init_tables(db):
             qtd_separada REAL
         );
     ''')
+    cols = [r[1] for r in db.execute('PRAGMA table_info(oc_itens)').fetchall()]
+    if 'destino_entrada' not in cols:
+        db.execute('ALTER TABLE oc_itens ADD COLUMN destino_entrada TEXT')
     db.commit()
 
 
@@ -399,14 +402,41 @@ def register(app, get_db):
                 flash('Informe quem está conferindo.', 'danger')
                 return redirect(url_for('oc_conferir', pid=pid))
             agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+            destinos_ent = {}
+            if ped['tipo'] == 'insumos':
+                faltam = []
+                for it in itens:
+                    q = _f(f.get(f'rec_{it["id"]}')) or 0
+                    d = f.get(f'ent_{it["id"]}', '')
+                    if q > 0 and d not in ('Cozinha', 'Central', 'Dividir'):
+                        faltam.append(it['nome']); continue
+                    if d == 'Dividir':
+                        qc = _f(f.get(f'entcoz_{it["id"]}')) or 0
+                        qn = _f(f.get(f'entcen_{it["id"]}')) or 0
+                        if abs(qc + qn - q) > TOL:
+                            faltam.append(it['nome'] + ' (a soma Cozinha + Central não bate com o que chegou)'); continue
+                    elif d == 'Cozinha':
+                        qc, qn = q, 0
+                    else:
+                        qc, qn = 0, q
+                    destinos_ent[it['id']] = (qc, qn)
+                if faltam:
+                    db.close()
+                    flash('Escolha para onde vai a entrada de: ' + '; '.join(faltam), 'danger')
+                    return redirect(url_for('oc_conferir', pid=pid))
             for it in itens:
                 q = _f(f.get(f'rec_{it["id"]}'))
                 p = _f(f.get(f'preco_{it["id"]}'))
                 q = 0 if q is None else q
-                db.execute('UPDATE oc_itens SET qtd_recebida=?, preco_nf=?, obs_conf=? WHERE id=?',
+                dest_txt = None
+                if it['id'] in destinos_ent:
+                    qc, qn = destinos_ent[it['id']]
+                    dest_txt = ('Cozinha' if qn <= TOL else 'Central' if qc <= TOL
+                                else f'Cozinha {qc:g} / Central {qn:g}'.replace('.', ','))
+                db.execute('UPDATE oc_itens SET qtd_recebida=?, preco_nf=?, obs_conf=?, destino_entrada=? WHERE id=?',
                            (q, p if p is not None else it['preco_unit'],
-                            f.get(f'obs_{it["id"]}', '').strip() or None, it['id']))
-                _entrada_estoque(db, ped, it, q, agora)
+                            f.get(f'obs_{it["id"]}', '').strip() or None, dest_txt, it['id']))
+                _entrada_estoque(db, ped, it, q, agora, destinos_ent.get(it['id']))
             db.execute('''UPDATE oc_pedidos SET status='recebido', recebido_por=?, recebido_em=?,
                           nf_numero=?, obs_recebimento=? WHERE id=?''',
                        (quem, agora, f.get('nf_numero', '').strip() or None,
@@ -426,7 +456,7 @@ def register(app, get_db):
         return render_template('oc_conferir.html', ped=ped, itens=itens, TIPOS=TIPOS,
                                agora=datetime.now().strftime('%Y-%m-%d %H:%M'))
 
-    def _entrada_estoque(db, ped, it, qtd_rec, agora):
+    def _entrada_estoque(db, ped, it, qtd_rec, agora, divisao=None):
         if not it['ref_id'] or qtd_rec <= 0:
             return
         obs = f'Pedido de compra #{ped["id"]} ({ped["fornecedor"]})'
@@ -436,11 +466,14 @@ def register(app, get_db):
             if not ins:
                 return
             fator = ins['fator_conversao'] or 1
-            ped_tot = it['qtd_pedida'] or 0
-            q_coz = (it['dist'].get('Cozinha', {}).get('qtd_pedida') or 0)
-            prop_coz = (q_coz / ped_tot) if ped_tot else 1
-            add_coz = qtd_rec * prop_coz * fator
-            add_cen = qtd_rec * (1 - prop_coz) * fator
+            if divisao is not None:
+                add_coz, add_cen = divisao[0] * fator, divisao[1] * fator
+            else:
+                ped_tot = it['qtd_pedida'] or 0
+                q_coz = (it['dist'].get('Cozinha', {}).get('qtd_pedida') or 0)
+                prop_coz = (q_coz / ped_tot) if ped_tot else 1
+                add_coz = qtd_rec * prop_coz * fator
+                add_cen = qtd_rec * (1 - prop_coz) * fator
             coz0, cen0 = ins['estoque_atual'] or 0, ins['estoque_central'] or 0
             db.execute('UPDATE insumos SET estoque_atual=?, estoque_central=? WHERE id=?',
                        (round(coz0 + add_coz, 4), round(cen0 + add_cen, 4), it["ref_id"]))

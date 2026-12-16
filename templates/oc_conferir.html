@@ -11,7 +11,7 @@
   {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
 {% endwith %}
 
-<form method="post" onsubmit="return confirm('Confirmar a entrada deste pedido no estoque?')">
+<form method="post" id="frmconf">
 <div class="card shadow-sm mb-3"><div class="card-body">
   <div class="row g-3">
     <div class="col-md-4">
@@ -33,7 +33,9 @@
 <table class="table table-sm align-middle mb-0">
   <thead class="table-dark"><tr>
     <th>Produto</th><th>Unid.</th><th class="text-end">Pedido</th><th class="text-end">Preço pedido</th>
-    <th style="width:120px">Chegou</th><th style="width:130px">Preço na nota (R$)</th><th>Observação</th>
+    <th style="width:120px">Chegou</th><th style="width:130px">Preço na nota (R$)</th>
+    {% if ped.tipo == 'insumos' %}<th style="min-width:230px">Entrada em</th>{% endif %}
+    <th>Observação</th>
   </tr></thead>
   <tbody>
   {% for it in itens %}
@@ -47,6 +49,19 @@
       <td><input name="preco_{{ it.id }}" class="form-control form-control-sm text-end chk" inputmode="decimal"
                  data-ref="{{ it.preco_unit if it.preco_unit is not none else '' }}"
                  value="{{ ('%.2f'|format(it.preco_unit)).replace('.', ',') if it.preco_unit is not none else '' }}" aria-label="Preço na nota de {{ it.nome }}"></td>
+      {% if ped.tipo == 'insumos' %}
+      {% set pc = (it.dist.get('Cozinha') or {}).get('qtd_pedida') or 0 %}{% set pn = (it.dist.get('Central') or {}).get('qtd_pedida') or 0 %}
+      <td class="ent" data-pc="{{ pc }}" data-pn="{{ pn }}">
+        <select name="ent_{{ it.id }}" class="form-select form-select-sm ent-sel" aria-label="Entrada de {{ it.nome }}">
+          <option value="">Escolha…</option><option>Cozinha</option><option>Central</option><option value="Dividir">Dividir entre os dois</option>
+        </select>
+        <div class="ent-div d-none mt-1 d-flex gap-1">
+          <input name="entcoz_{{ it.id }}" class="form-control form-control-sm text-end ent-coz" inputmode="decimal" placeholder="Cozinha" aria-label="Quantidade para a Cozinha">
+          <input name="entcen_{{ it.id }}" class="form-control form-control-sm text-end ent-cen" inputmode="decimal" placeholder="Central" aria-label="Quantidade para a Central">
+        </div>
+        <div class="small text-muted">Pedido: {% if pc %}Cozinha {{ ('%g'|format(pc)).replace('.', ',') }}{% endif %}{% if pc and pn %} · {% endif %}{% if pn %}Central {{ ('%g'|format(pn)).replace('.', ',') }}{% endif %}</div>
+      </td>
+      {% endif %}
       <td><input name="obs_{{ it.id }}" class="form-control form-control-sm" aria-label="Observação de {{ it.nome }}"></td>
     </tr>
   {% endfor %}
@@ -65,6 +80,34 @@ document.querySelectorAll('.chk').forEach(i => {
   const f = () => { const r = num(i.dataset.ref), v = num(i.value);
     i.classList.toggle('is-invalid', r !== null && v !== null && Math.abs(r - v) > 0.005); };
   i.addEventListener('input', f); f();
+});
+const fmt = v => String(Math.round(v * 1000) / 1000).replace('.', ',');
+document.querySelectorAll('td.ent').forEach(td => {
+  const sel = td.querySelector('.ent-sel'), box = td.querySelector('.ent-div');
+  const rec = () => num(td.closest('tr').querySelector('[name^="rec_"]').value) || 0;
+  sel.addEventListener('change', () => {
+    box.classList.toggle('d-none', sel.value !== 'Dividir');
+    sel.classList.remove('is-invalid');
+    if (sel.value === 'Dividir' && !td.querySelector('.ent-coz').value) {
+      const pc = +td.dataset.pc, pn = +td.dataset.pn, t = pc + pn, r = rec();
+      const c = t ? r * pc / t : r / 2;
+      td.querySelector('.ent-coz').value = fmt(c); td.querySelector('.ent-cen').value = fmt(r - c);
+    }
+  });
+});
+document.getElementById('frmconf').addEventListener('submit', e => {
+  const erros = [];
+  document.querySelectorAll('td.ent').forEach(td => {
+    const tr = td.closest('tr'), nome = tr.querySelector('td').textContent.trim();
+    const r = num(tr.querySelector('[name^="rec_"]').value) || 0, sel = td.querySelector('.ent-sel');
+    if (r > 0 && !sel.value) { sel.classList.add('is-invalid'); erros.push(nome + ': escolha Cozinha, Central ou Dividir'); }
+    if (sel.value === 'Dividir') {
+      const s = (num(td.querySelector('.ent-coz').value) || 0) + (num(td.querySelector('.ent-cen').value) || 0);
+      if (Math.abs(s - r) > 0.005) erros.push(nome + ': Cozinha + Central (' + fmt(s) + ') tem que dar o que chegou (' + fmt(r) + ')');
+    }
+  });
+  if (erros.length) { e.preventDefault(); alert('Antes de confirmar:\n\n' + erros.join('\n')); return; }
+  if (!confirm('Confirmar a entrada deste pedido no estoque?')) e.preventDefault();
 });
 </script>
 {% endblock %}
