@@ -5,7 +5,8 @@
   <div>
     <h1><i class="bi bi-boxes me-2"></i>Separação por PDV · pedido #{{ ped.id }} · {{ ped.fornecedor }}</h1>
     <p class="mb-0">{% if ped.status == 'separado' %}Separação confirmada por {{ ped.separado_por }} em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }}.
-    {% else %}Quantidades sugeridas conforme o pedido (se chegou menos, já vem dividido na proporção). Ajuste se precisar e confirme.{% endif %}</p>
+    {% else %}Digite quanto vai para cada PDV. O que foi pedido já dividido vem preenchido (se chegou menos, na proporção);
+    o que foi comprado para <strong>dividir depois</strong> vem em branco. O que não for separado fica na Central.{% endif %}</p>
   </div>
   <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer me-1"></i>Imprimir</button>
 </div>
@@ -14,37 +15,54 @@
   {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
 {% endwith %}
 
-{% set fechado = ped.status == 'separado' %}
-<form method="post" onsubmit="return confirm('Confirmar a separação e a saída do Estoque Central?')">
+{% if ped.status == 'separado' %}
 <div class="row g-3">
-{% for d in destinos %}
+{% for d in usados %}
   <div class="col-md-6 col-xl-4">
     <div class="card shadow-sm h-100">
       <div class="card-header fw-bold"><i class="bi bi-shop me-1"></i>{{ d }}</div>
       <div class="card-body p-0">
         <table class="table table-sm mb-0 align-middle">
-          <thead><tr><th>Produto</th><th class="text-end">Pedido</th><th style="width:100px" class="text-end">Separar</th></tr></thead>
+          <thead><tr><th>Produto</th><th class="text-end">Separado</th></tr></thead>
           <tbody>
-          {% for it in itens if d in it.dist %}
-            {% set ds = it.dist[d] %}
-            <tr>
-              <td>{{ it.nome }} <span class="text-muted small">{{ it.unidade or '' }}</span></td>
-              <td class="text-end">{{ ('%g'|format(ds.qtd_pedida)).replace('.', ',') }}</td>
-              <td>
-                {% if fechado %}<div class="text-end fw-semibold">{{ ('%g'|format(ds.qtd_separada or 0)).replace('.', ',') }}</div>
-                {% else %}<input name="sep_{{ ds.id }}" class="form-control form-control-sm text-end {{ 'is-invalid' if (ds.sugestao - ds.qtd_pedida)|abs > 0.005 }}"
-                         inputmode="decimal" value="{{ ('%g'|format(ds.sugestao)).replace('.', ',') }}" aria-label="Separar {{ it.nome }} para {{ d }}">{% endif %}
-              </td>
-            </tr>
+          {% for it in itens if (it.dist.get(d) or {}).get('qtd_separada') %}
+            <tr><td>{{ it.nome }} <span class="text-muted small">{{ it.unidade or '' }}</span></td>
+                <td class="text-end fw-semibold">{{ ('%g'|format(it.dist[d].qtd_separada)).replace('.', ',') }}</td></tr>
           {% endfor %}
           </tbody>
         </table>
       </div>
     </div>
   </div>
+{% else %}
+  <div class="col-12"><div class="alert alert-info">Nada foi separado para os PDVs; tudo ficou na Central.</div></div>
 {% endfor %}
 </div>
-{% if not fechado %}
+{% else %}
+<form method="post" onsubmit="return confirm('Confirmar a separação e a saída do Estoque Central?')">
+<div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
+<table class="table table-sm align-middle mb-0" id="sep">
+  <thead class="table-dark"><tr>
+    <th style="min-width:200px">Produto</th><th class="text-end">Chegou</th>
+    {% for d in pdvs %}<th class="text-center text-nowrap">{{ d }}</th>{% endfor %}
+    <th class="text-end text-nowrap">Fica na Central</th>
+  </tr></thead>
+  <tbody>
+  {% for it in itens %}
+    <tr data-rec="{{ it.qtd_recebida or 0 }}">
+      <td class="fw-semibold">{{ it.nome }} <span class="text-muted small fw-normal">{{ it.unidade or '' }}</span>
+        {% if it.a_dividir > 0.005 %}<div class="small text-primary fw-normal">{{ ('%g'|format(it.a_dividir)).replace('.', ',') }} para dividir</div>{% endif %}</td>
+      <td class="text-end">{{ ('%g'|format(it.qtd_recebida or 0)).replace('.', ',') }}</td>
+      {% for d in pdvs %}
+      <td><input name="sep_{{ it.id }}_{{ d }}" class="form-control form-control-sm text-center q" style="min-width:60px" inputmode="decimal"
+                 value="{{ ('%g'|format(it.sug[d])).replace('.', ',') if it.sug[d] is not none else '' }}" aria-label="{{ it.nome }} para {{ d }}"></td>
+      {% endfor %}
+      <td class="text-end fw-semibold sobra"></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div></div>
 <div class="card shadow-sm mt-3"><div class="card-body d-flex gap-2 align-items-end flex-wrap">
   <div>
     <label class="form-label fw-semibold" for="separado_por">Quem separou</label>
@@ -53,6 +71,19 @@
   <button class="btn btn-success"><i class="bi bi-truck me-1"></i>Confirmar separação</button>
   <a href="{{ url_for('oc_ver', pid=ped.id) }}" class="btn btn-outline-secondary">Voltar</a>
 </div></div>
-{% endif %}
 </form>
+<script>
+const num = s => { s = (s || '').toString().trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
+function calc() {
+  document.querySelectorAll('#sep tbody tr').forEach(tr => {
+    let t = 0; tr.querySelectorAll('.q').forEach(i => t += num(i.value));
+    const sob = Math.round((parseFloat(tr.dataset.rec) - t) * 100) / 100;
+    const c = tr.querySelector('.sobra');
+    c.textContent = sob.toLocaleString('pt-BR');
+    c.classList.toggle('text-danger', sob < 0);
+  });
+}
+document.querySelectorAll('#sep .q').forEach(i => i.addEventListener('input', calc)); calc();
+</script>
+{% endif %}
 {% endblock %}

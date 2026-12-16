@@ -3,7 +3,8 @@
 {% block content %}
 <div class="page-header">
   <h1><i class="bi bi-cart-plus me-2"></i>{{ 'Editar pedido #' ~ ped.id if ped else 'Novo pedido' }} · {{ TIPOS[tipo] }}</h1>
-  <p class="mb-0">Escolha o produto, informe o preço unitário e a quantidade de cada destino. O total é calculado sozinho.</p>
+  <p class="mb-0">Escolha o produto, informe o preço unitário e a quantidade de cada destino. O total é calculado sozinho.
+  {% if tipo == 'revenda' %}<br>Para comprar o total e dividir entre os PDVs só na separação, use a coluna <strong>Dividir depois</strong>.{% endif %}</p>
 </div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
@@ -48,6 +49,7 @@
       <th style="width:70px">Unid.</th>
       <th style="width:110px">Preço unit. (R$)</th>
       {% for d in destinos %}<th class="text-center" style="width:80px">{{ d }}</th>{% endfor %}
+      {% if tipo == 'revenda' %}<th class="text-center" style="width:90px" title="Compra o total agora e divide entre os PDVs na separação">Dividir depois</th>{% endif %}
       <th class="text-end" style="width:80px">Qtd total</th>
       <th class="text-end" style="width:110px">Total (R$)</th>
       <th style="width:36px"></th>
@@ -56,7 +58,7 @@
   <tbody id="linhas"></tbody>
   <tfoot>
     <tr class="table-light fw-bold">
-      <td colspan="{{ 3 + destinos|length }}">
+      <td colspan="{{ 3 + destinos|length + (1 if tipo == 'revenda' else 0) }}">
         <button type="button" class="btn btn-sm btn-outline-primary" onclick="addLinha()"><i class="bi bi-plus-lg me-1"></i>Adicionar produto</button>
       </td>
       <td class="text-end" id="tot_qtd">0</td>
@@ -81,6 +83,7 @@
 const PRODS = {{ produtos|tojson }};
 const DESTS = {{ destinos|tojson }};
 const ITENS = {{ itens|tojson }};
+const SEMDIV = {{ 'true' if tipo == 'revenda' else 'false' }};
 const porNome = {}; PRODS.forEach(p => porNome[p.nome.toLowerCase()] = p);
 const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const num = s => { s = (s || '').toString().replace('R$','').trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
@@ -97,6 +100,7 @@ function addLinha(it) {
     const q = it && it.dist[d] ? String(it.dist[d].qtd_pedida).replace('.', ',') : '';
     h += `<td><input name="dest_${d}" class="form-control form-control-sm q text-center" inputmode="decimal" value="${q}" aria-label="${d}"></td>`;
   });
+  if (SEMDIV) h += `<td><input name="item_semdiv" class="form-control form-control-sm q text-center bg-light" inputmode="decimal" value="${it && it.a_dividir > 0.005 ? String(it.a_dividir).replace('.', ',') : ''}" aria-label="Dividir depois"></td>`;
   h += `<td class="text-end qt">0</td><td class="text-end vt">R$ 0,00</td>
         <td><button type="button" class="btn btn-sm btn-link text-danger p-0" title="Remover" onclick="this.closest('tr').remove();calc()"><i class="bi bi-x-lg"></i></button></td>`;
   tr.innerHTML = h;

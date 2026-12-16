@@ -34,15 +34,26 @@
     <option value="">Todos os status</option>
     {% for k, v in STATUS.items() %}<option value="{{ k }}" {{ 'selected' if status == k }}>{{ v }}</option>{% endfor %}
   </select>
+  <select name="fornecedor" class="form-select form-select-sm" style="max-width:220px" onchange="this.form.submit()" aria-label="Fornecedor">
+    <option value="">Todos os fornecedores</option>
+    {% for f in fornecedores %}<option value="{{ f }}" {{ 'selected' if fornecedor == f }}>{{ f }}</option>{% endfor %}
+  </select>
+  <div class="d-flex align-items-center gap-1">
+    <label for="de" class="small text-muted text-nowrap">Pedido de</label>
+    <input type="date" id="de" name="de" value="{{ de }}" class="form-control form-control-sm" onchange="this.form.submit()">
+    <label for="ate" class="small text-muted">até</label>
+    <input type="date" id="ate" name="ate" value="{{ ate }}" class="form-control form-control-sm" onchange="this.form.submit()">
+  </div>
+  {% if tipo or status or fornecedor or de or ate %}<a href="{{ url_for('oc_lista') }}" class="btn btn-sm btn-link">Limpar filtros</a>{% endif %}
 </form>
 
 {% if not pedidos %}
-<div class="alert alert-info">Nenhum pedido ainda. Use os botões acima para lançar o primeiro.</div>
+<div class="alert alert-info">{% if tipo or status or fornecedor or de or ate %}Nenhum pedido com esses filtros.{% else %}Nenhum pedido ainda. Use os botões acima para lançar o primeiro.{% endif %}</div>
 {% else %}
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
 <table class="table table-hover mb-0 align-middle">
   <thead class="table-dark"><tr>
-    <th>#</th><th>Tipo</th><th>Fornecedor</th><th class="text-center">Itens</th>
+    <th>#</th><th>Tipo</th><th>Fornecedor</th><th class="text-center">Data do pedido</th><th class="text-center">Itens</th>
     <th class="text-end">Total do pedido</th><th class="text-center">Chegada prevista</th>
     <th class="text-center">Status</th><th></th>
   </tr></thead>
@@ -52,6 +63,7 @@
       <td class="text-muted">{{ p.id }}</td>
       <td><span class="badge {{ 'bg-primary' if p.tipo == 'insumos' else 'bg-success' }}">{{ 'Insumos' if p.tipo == 'insumos' else 'Revenda' }}</span></td>
       <td class="fw-semibold">{{ p.fornecedor }}</td>
+      <td class="text-center">{% if p.data_pedido %}{{ p.data_pedido[8:10] }}/{{ p.data_pedido[5:7] }}/{{ p.data_pedido[:4] }}{% else %}—{% endif %}</td>
       <td class="text-center">{{ p.n_itens }}</td>
       <td class="text-end">{{ (p.total or 0)|brl }}</td>
       <td class="text-center text-nowrap">
@@ -71,6 +83,10 @@
         {% elif p.status == 'recebido' and p.tipo == 'revenda' %}
         <a href="{{ url_for('oc_separacao', pid=p.id) }}" class="btn btn-sm btn-success">Separar por PDV</a>
         {% endif %}
+        <form method="post" action="{{ url_for('oc_excluir', pid=p.id) }}" class="d-inline"
+              onsubmit="return confirm('Excluir o pedido #{{ p.id }} ({{ p.fornecedor }})?{% if p.status != 'aberto' %} A entrada no estoque deste pedido será desfeita.{% endif %}')">
+          <button class="btn btn-sm btn-outline-danger" title="Excluir pedido"><i class="bi bi-trash"></i></button>
+        </form>
       </td>
     </tr>
   {% endfor %}

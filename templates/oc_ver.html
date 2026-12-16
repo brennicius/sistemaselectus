@@ -12,12 +12,13 @@
     {% if ped.status == 'aberto' %}
       <a href="{{ url_for('oc_conferir', pid=ped.id) }}" class="btn btn-primary"><i class="bi bi-clipboard-check me-1"></i>Conferir entrega</a>
       <a href="{{ url_for('oc_editar', pid=ped.id) }}" class="btn btn-outline-secondary"><i class="bi bi-pencil me-1"></i>Editar</a>
-      <form method="post" action="{{ url_for('oc_excluir', pid=ped.id) }}" onsubmit="return confirm('Excluir o pedido #{{ ped.id }}?')">
-        <button class="btn btn-outline-danger"><i class="bi bi-trash"></i></button>
-      </form>
     {% elif ped.tipo == 'revenda' %}
       <a href="{{ url_for('oc_separacao', pid=ped.id) }}" class="btn btn-success"><i class="bi bi-boxes me-1"></i>{{ 'Ver separação' if ped.status == 'separado' else 'Separar por PDV' }}</a>
     {% endif %}
+    <form method="post" action="{{ url_for('oc_excluir', pid=ped.id) }}"
+          onsubmit="return confirm('Excluir o pedido #{{ ped.id }}?{% if ped.status != 'aberto' %} A entrada no estoque deste pedido será desfeita.{% endif %}')">
+      <button class="btn btn-outline-danger" title="Excluir pedido"><i class="bi bi-trash"></i></button>
+    </form>
     <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer"></i></button>
   </div>
 </div>
@@ -41,6 +42,7 @@
   <thead class="table-dark"><tr>
     <th>Produto</th><th>Unid.</th>
     {% for d in destinos %}<th class="text-center">{{ d }}</th>{% endfor %}
+    {% if tem_div %}<th class="text-center">Dividir depois</th>{% endif %}
     <th class="text-end">Qtd pedida</th><th class="text-end">Preço unit.</th><th class="text-end">Total</th>
     {% if rec %}<th class="text-end">Qtd recebida</th><th class="text-end">Preço NF</th><th class="text-end">Total NF</th>{% endif %}
   </tr></thead>
@@ -52,6 +54,7 @@
       <td class="fw-semibold">{{ it.nome }}{% if it.obs_conf %}<div class="small text-muted">{{ it.obs_conf }}</div>{% endif %}</td>
       <td>{{ it.unidade or '' }}</td>
       {% for d in destinos %}<td class="text-center">{{ ('%g'|format(it.dist[d].qtd_pedida)).replace('.', ',') if d in it.dist else '' }}</td>{% endfor %}
+      {% if tem_div %}<td class="text-center">{{ ('%g'|format(it.a_dividir)).replace('.', ',') if it.a_dividir > 0.005 else '' }}</td>{% endif %}
       <td class="text-end">{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }}</td>
       <td class="text-end">{{ it.preco_unit|brl if it.preco_unit is not none else '—' }}</td>
       <td class="text-end">{{ it.total_pedido|brl }}</td>
@@ -64,7 +67,7 @@
   {% endfor %}
   </tbody>
   <tfoot><tr class="table-light fw-bold">
-    <td colspan="{{ 4 + destinos|length }}">Total</td>
+    <td colspan="{{ 4 + destinos|length + (1 if tem_div else 0) }}">Total</td>
     <td class="text-end">{{ ns.tp|brl }}</td>
     {% if rec %}<td colspan="2"></td><td class="text-end">{{ ns.tn|brl }}</td>{% endif %}
   </tr></tfoot>
