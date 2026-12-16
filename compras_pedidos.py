@@ -107,6 +107,14 @@ def _produtos(db, tipo):
     return [dict(r) for r in rows]
 
 
+def _categorias(db, tipo):
+    if tipo == 'revenda':
+        sql = "SELECT DISTINCT categoria FROM estoque_revenda WHERE pdv='Central' AND categoria IS NOT NULL"
+    else:
+        sql = "SELECT DISTINCT categoria FROM insumos WHERE categoria IS NOT NULL AND categoria!=''"
+    return sorted({r[0] for r in db.execute(sql).fetchall()}, key=str.lower)
+
+
 def _forn_oc(db):
     return [r[0] for r in db.execute("SELECT DISTINCT fornecedor FROM oc_pedidos WHERE fornecedor!=''").fetchall()]
 
@@ -140,6 +148,10 @@ def _salvar_itens(db, pid, tipo, form):
     nomes = form.getlist('item_nome')
     unids = form.getlist('item_unid')
     precos = form.getlist('item_preco')
+    novos = form.getlist('item_novo')
+    cats = form.getlist('item_cat')
+    fornecedor = (form.get('fornecedor') or '').strip() or None
+    criados = []
     dests = DESTINOS[tipo]
     qtds = {d: form.getlist('dest_' + d) for d in dests}
     semdiv = form.getlist('item_semdiv')
@@ -154,16 +166,31 @@ def _salvar_itens(db, pid, tipo, form):
         if total <= 0:
             continue
         ref = refs[i].strip() if i < len(refs) else ''
+        unid = ((unids[i] if i < len(unids) else '') or '').strip() or 'un'
+        preco = _f(precos[i]) if i < len(precos) else None
+        if not ref.isdigit() and i < len(novos) and novos[i] == '1':
+            cat = ((cats[i] if i < len(cats) else '') or '').strip() or 'Outros'
+            if tipo == 'revenda':
+                cur = db.execute('''INSERT INTO estoque_revenda (categoria, nome, unidade, estoque_atual, estoque_minimo,
+                                    pdv, preco, fornecedor) VALUES (?,?,?,0,0,'Central',?,?)''',
+                                 (cat, nome, unid, preco, fornecedor))
+            else:
+                cur = db.execute('''INSERT INTO insumos (nome, unidade_compra, preco_compra, unidade_uso, fator_conversao,
+                                    fornecedor, categoria) VALUES (?,?,?,?,1,?,?)''',
+                                 (nome, unid, preco or 0, unid, fornecedor, cat))
+            ref = str(cur.lastrowid)
+            criados.append(nome)
         cur = db.execute('''INSERT INTO oc_itens (pedido_id, ref_id, nome, unidade, qtd_pedida, preco_unit)
                             VALUES (?,?,?,?,?,?)''',
-                         (pid, int(ref) if ref.isdigit() else None, nome,
-                          (unids[i] if i < len(unids) else '') or None, total,
-                          _f(precos[i]) if i < len(precos) else None))
+                         (pid, int(ref) if ref.isdigit() else None, nome, unid, total, preco))
         iid = cur.lastrowid
         for d, q in por_dest.items():
             if q > 0:
                 db.execute('INSERT INTO oc_distrib (item_id, destino, qtd_pedida) VALUES (?,?,?)', (iid, d, q))
         n += 1
+    if criados:
+        flash('Produto(s) novo(s) cadastrado(s) com o fornecedor ' + (fornecedor or '—') + ': ' + ', '.join(criados)
+              + '. Confira o cadastro depois.', 'info')
     return n
 
 
@@ -238,8 +265,9 @@ def register(app, get_db):
             return redirect(url_for('oc_ver', pid=pid))
         prods = _produtos(db, tipo)
         fo = _forn_oc(db)
+        cats = _categorias(db, tipo)
         db.close()
-        return render_template('oc_form.html', tipo=tipo, fornecedores_oc=fo, TIPOS=TIPOS, destinos=DESTINOS[tipo],
+        return render_template('oc_form.html', tipo=tipo, fornecedores_oc=fo, categorias=cats, TIPOS=TIPOS, destinos=DESTINOS[tipo],
                                produtos=prods, ped=None, itens=[],
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
@@ -264,8 +292,9 @@ def register(app, get_db):
             return redirect(url_for('oc_ver', pid=pid))
         prods = _produtos(db, ped['tipo'])
         fo = _forn_oc(db)
+        cats = _categorias(db, ped['tipo'])
         db.close()
-        return render_template('oc_form.html', tipo=ped['tipo'], fornecedores_oc=fo, TIPOS=TIPOS,
+        return render_template('oc_form.html', tipo=ped['tipo'], fornecedores_oc=fo, categorias=cats, TIPOS=TIPOS,
                                destinos=DESTINOS[ped['tipo']], produtos=prods, ped=ped, itens=itens,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 

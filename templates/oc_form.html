@@ -18,6 +18,7 @@
       <label class="form-label fw-semibold" for="fornecedor">Fornecedor</label>
       <input type="text" id="fornecedor" name="fornecedor" class="form-control" required autocomplete="off"
              value="{{ ped.fornecedor if ped else '' }}" placeholder="Digite para buscar…">
+      <div class="form-text" id="forn_info"></div>
     </div>
     <div class="col-md-2">
       <label class="form-label fw-semibold" for="data_pedido">Data do pedido</label>
@@ -80,12 +81,15 @@
 .ac-sub{color:#6c757d;font-size:.8em}
 .ac-sep{padding:.25rem .75rem;font-size:.75em;color:#6c757d;background:#f8f9fa;text-transform:uppercase;letter-spacing:.03em}
 .ac-vazio{padding:.4rem .75rem;color:#6c757d;font-size:.9em}
+.ac-novo{color:#198754;font-weight:600}
+tr.novo-prod td:first-child{background:#f0fff4}
 </style>
 <script>
 const PRODS = {{ produtos|tojson }};
 const DESTS = {{ destinos|tojson }};
 const ITENS = {{ itens|tojson }};
 const SEMDIV = {{ 'true' if tipo == 'revenda' else 'false' }};
+const CATS = {{ categorias|tojson }};
 const porNome = {}; PRODS.forEach(p => porNome[p.nome.toLowerCase()] = p);
 const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const num = s => { s = (s || '').toString().replace('R$','').trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
@@ -113,7 +117,7 @@ function autocompletar(inp, fonte, escolher) {
     let h = '', k = 0;
     itens.forEach(it => {
       if (it.sep) { h += `<div class="ac-sep">${esc(it.sep)}</div>`; return; }
-      h += `<div class="ac-item" data-k="${k++}"><span>${destaca(it.label, q)}</span>${it.sub ? `<span class="ac-sub">${esc(it.sub)}</span>` : ''}</div>`;
+      h += `<div class="ac-item${it.novo ? ' ac-novo' : ''}" data-k="${k++}"><span>${it.novo ? esc(it.label) : destaca(it.label, q)}</span>${it.sub ? `<span class="ac-sub">${esc(it.sub)}</span>` : ''}</div>`;
     });
     itens = itens.filter(it => !it.sep);
     box.innerHTML = h || '<div class="ac-vazio">Nenhum nome encontrado</div>';
@@ -139,17 +143,38 @@ const fornInp = document.getElementById('fornecedor');
 autocompletar(fornInp, q => FORNS.filter(f => norm(f).includes(norm(q)))
     .sort((a, b) => (norm(b).startsWith(norm(q)) - norm(a).startsWith(norm(q))))
     .map(f => ({label: f, valor: f, sub: PRODS.filter(p => p.fornecedor === f).length + ' produtos'})),
-  it => { fornInp.value = it.valor; });
+  it => { fornInp.value = it.valor; carregarDoFornecedor(); });
+fornInp.addEventListener('change', () => carregarDoFornecedor());
+function linhaVazia(tr) {
+  return !tr.querySelector('.nome').value.trim() && ![...tr.querySelectorAll('.q')].some(i => i.value.trim());
+}
+function carregarDoFornecedor() {
+  const f = norm(fornInp.value.trim()), info = document.getElementById('forn_info');
+  if (!f) { info.textContent = ''; return; }
+  const doForn = PRODS.filter(p => norm(p.fornecedor) === f).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  if (!doForn.length) { info.textContent = 'Nenhum produto cadastrado com esse fornecedor. Digite o nome do produto para cadastrar.'; return; }
+  const ja = new Set([...document.querySelectorAll('#linhas .ref')].map(i => i.value).filter(Boolean));
+  document.querySelectorAll('#linhas tr').forEach(tr => { if (linhaVazia(tr)) tr.remove(); });
+  let n = 0;
+  doForn.forEach(p => { if (!ja.has(String(p.id))) { addLinha({nome: p.nome, ref_id: p.id, unidade: p.unidade, preco_unit: p.preco, dist: {}}); n++; } });
+  addLinha();
+  info.innerHTML = `<i class="bi bi-check2-circle text-success"></i> ${doForn.length} produto(s) de ${esc(fornInp.value.trim())} na lista` +
+    (n ? '' : ' (já estavam)') + '. Preencha só as quantidades do que vai comprar; linhas sem quantidade não entram no pedido.';
+}
 function buscaProdutos(q) {
   const f = norm(fornInp.value.trim());
   const hits = PRODS.filter(p => norm(p.nome).includes(norm(q)))
     .sort((a, b) => (norm(b.nome).startsWith(norm(q)) - norm(a.nome).startsWith(norm(q))) || a.nome.localeCompare(b.nome, 'pt-BR'));
   const toIt = p => ({label: p.nome, sub: [p.fornecedor, p.preco ? brl(p.preco) : ''].filter(Boolean).join(' · '), p});
-  if (!f) return hits.slice(0, 60).map(toIt);
-  const doForn = hits.filter(p => norm(p.fornecedor) === f), outros = hits.filter(p => norm(p.fornecedor) !== f);
   const out = [];
+  const exato = PRODS.some(p => norm(p.nome) === norm(q));
+  const novo = q && !exato ? [{novo: true, nome: q, label: `+ Cadastrar produto novo: "${q}"`,
+                               sub: fornInp.value.trim() ? 'fornecedor ' + fornInp.value.trim() : 'escolha o fornecedor antes'}] : [];
+  if (!f) return hits.slice(0, 60).map(toIt).concat(novo);
+  const doForn = hits.filter(p => norm(p.fornecedor) === f), outros = hits.filter(p => norm(p.fornecedor) !== f);
   if (doForn.length) out.push({sep: 'Deste fornecedor'}, ...doForn.slice(0, 60).map(toIt));
   if (outros.length && q) out.push({sep: 'Outros fornecedores'}, ...outros.slice(0, 40).map(toIt));
+  if (novo.length) out.push({sep: 'Produto novo'}, ...novo);
   return out;
 }
 
@@ -157,7 +182,11 @@ function addLinha(it) {
   seq++;
   const tr = document.createElement('tr');
   let h = `<td><input name="item_nome" class="form-control form-control-sm nome" autocomplete="off" placeholder="Digite para buscar…" value="${it ? it.nome.replace(/"/g,'&quot;') : ''}">
-           <input type="hidden" name="item_ref" class="ref" value="${it && it.ref_id ? it.ref_id : ''}"></td>
+           <input type="hidden" name="item_ref" class="ref" value="${it && it.ref_id ? it.ref_id : ''}">
+           <input type="hidden" name="item_novo" class="novo" value="">
+           <select name="item_cat" class="form-select form-select-sm mt-1 cat d-none" aria-label="Categoria do produto novo">
+             <option value="">Categoria do produto novo…</option>${CATS.map(c => `<option>${esc(c)}</option>`).join('')}
+           </select></td>
            <td><input name="item_unid" class="form-control form-control-sm unid" value="${it && it.unidade ? it.unidade : ''}"></td>
            <td><input name="item_preco" class="form-control form-control-sm preco text-end" inputmode="decimal" value="${it && it.preco_unit != null ? String(it.preco_unit).replace('.', ',') : ''}"></td>`;
   DESTS.forEach(d => {
@@ -180,8 +209,24 @@ function addLinha(it) {
     }
     calc();
   };
-  autocompletar(nome, buscaProdutos, it => aplicar(it.p));
-  nome.addEventListener('change', () => aplicar(porNome[nome.value.trim().toLowerCase()]));
+  const marcaNovo = on => {
+    tr.classList.toggle('novo-prod', on);
+    tr.querySelector('.novo').value = on ? '1' : '';
+    const cat = tr.querySelector('.cat'); cat.classList.toggle('d-none', !on); cat.required = on;
+  };
+  autocompletar(nome, buscaProdutos, it => {
+    if (it.novo) {
+      if (!fornInp.value.trim()) { alert('Escolha o fornecedor antes de cadastrar um produto novo.'); fornInp.focus(); return; }
+      nome.value = it.nome; tr.querySelector('.ref').value = ''; marcaNovo(true);
+      tr.querySelector('.cat').focus(); calc(); return;
+    }
+    marcaNovo(false); aplicar(it.p);
+  });
+  nome.addEventListener('change', () => {
+    const p = porNome[nome.value.trim().toLowerCase()];
+    if (p) { marcaNovo(false); aplicar(p); }
+    else if (tr.querySelector('.novo').value !== '1') tr.querySelector('.ref').value = '';
+  });
   tr.querySelectorAll('input').forEach(i => i.addEventListener('input', calc));
   calc();
 }
@@ -200,6 +245,17 @@ function calc() {
 }
 
 if (ITENS.length) ITENS.forEach(addLinha); else for (let i = 0; i < 5; i++) addLinha();
+document.getElementById('frm').addEventListener('submit', e => {
+  const soltos = [...document.querySelectorAll('#linhas tr')].filter(tr => {
+    const tem = [...tr.querySelectorAll('.q')].some(i => num(i.value) > 0);
+    return tem && tr.querySelector('.nome').value.trim() && !tr.querySelector('.ref').value && tr.querySelector('.novo').value !== '1';
+  }).map(tr => tr.querySelector('.nome').value.trim());
+  if (soltos.length) {
+    e.preventDefault();
+    alert('Estes produtos não estão cadastrados:\n\n' + soltos.join('\n') +
+          '\n\nEscolha um da lista ou use "+ Cadastrar produto novo" para cadastrá-lo com o fornecedor.');
+  }
+});
 document.getElementById('frm').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault(); });
 </script>
 {% endblock %}
