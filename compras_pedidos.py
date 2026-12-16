@@ -4,12 +4,14 @@ import json
 from datetime import datetime
 from flask import render_template, request, redirect, url_for, flash, jsonify
 
-TIPOS = {'insumos': 'Insumos (cozinha)', 'revenda': 'Revenda (PDVs)'}
+TIPOS = {'insumos': 'Insumos (cozinha)', 'revenda': 'Revenda (PDVs)', 'cafe': 'Café (máquinas)'}
+CAFE_INS = []  # preenchido no register com CAFE_FICHA_INSUMOS do app
 DESTINOS = {
     'insumos': ['Compra', 'Cozinha', 'Central'],  # o pedido usa só 'Compra'; Cozinha/Central é escolhido na entrada
     # mesma sequência das colunas "Comprar" da planilha de reposição; Central sempre por último
     'revenda': ['Portugues', 'Amaro', 'Izabel', 'Amaro 2', 'Agnus', 'Aeroporto',
                 'Hosp. Bahia', 'Bahia Concierge', 'Central'],
+    'cafe': ['Portugues', 'Amaro', 'Izabel', 'Central'],  # PDVs com máquina de café
 }
 STATUS = {'aberto': 'Aguardando entrega', 'recebido': 'Recebido',
           'separado': 'Separado / expedido'}
@@ -109,6 +111,9 @@ def _produtos(db, tipo):
         rows = db.execute('''SELECT id, nome, unidade_compra AS unidade, preco_compra AS preco,
                                     fornecedor FROM insumos
                              WHERE produto_vinculado_id IS NULL ORDER BY nome COLLATE NOCASE''').fetchall()
+    elif tipo == 'cafe':
+        return [{'id': i + 1, 'nome': x['nome'], 'unidade': 'pct', 'fornecedor': 'Nestlé',
+                 'preco': round(x['rs_cx'] / (x['pct_cx'] or 1), 2)} for i, x in enumerate(CAFE_INS)]
     else:
         rows = db.execute('''SELECT id, nome, unidade, preco, fornecedor FROM estoque_revenda
                              WHERE pdv='Central' AND ativo=1 ORDER BY nome COLLATE NOCASE''').fetchall()
@@ -116,11 +121,21 @@ def _produtos(db, tipo):
 
 
 def _categorias(db, tipo):
+    if tipo == 'cafe':
+        return []
     if tipo == 'revenda':
         sql = "SELECT DISTINCT categoria FROM estoque_revenda WHERE pdv='Central' AND categoria IS NOT NULL"
     else:
         sql = "SELECT DISTINCT categoria FROM insumos WHERE categoria IS NOT NULL AND categoria!=''"
     return sorted({r[0] for r in db.execute(sql).fetchall()}, key=str.lower)
+
+
+def _cafe_ins(ref_id):
+    return CAFE_INS[ref_id - 1] if ref_id and 0 < ref_id <= len(CAFE_INS) else None
+
+
+def _obs_cafe(pid, separacao=False):
+    return f'Pedido de compra #{pid}' + (' - separação' if separacao else '')
 
 
 def _forn_oc(db):
@@ -176,7 +191,7 @@ def _salvar_itens(db, pid, tipo, form):
         ref = refs[i].strip() if i < len(refs) else ''
         unid = ((unids[i] if i < len(unids) else '') or '').strip() or 'un'
         preco = _f(precos[i]) if i < len(precos) else None
-        if not ref.isdigit() and i < len(novos) and novos[i] == '1':
+        if not ref.isdigit() and i < len(novos) and novos[i] == '1' and tipo != 'cafe':
             cat = ((cats[i] if i < len(cats) else '') or '').strip() or 'Outros'
             if tipo == 'revenda':
                 cur = db.execute('''INSERT INTO estoque_revenda (categoria, nome, unidade, estoque_atual, estoque_minimo,
@@ -202,7 +217,8 @@ def _salvar_itens(db, pid, tipo, form):
     return n
 
 
-def register(app, get_db):
+def register(app, get_db, cafe_insumos=None):
+    CAFE_INS[:] = cafe_insumos or []
 
     @app.context_processor
     def _oc_ctx():
@@ -351,6 +367,9 @@ def register(app, get_db):
                     db.execute("""INSERT INTO insumo_ajuste_log (insumo_id, data, estoque_cozinha_antes, estoque_central_antes,
                                   estoque_cozinha_depois, estoque_central_depois, obs) VALUES (?,?,?,?,?,?,?)""",
                                (lg['insumo_id'], agora[:10], c0, n0, c1, n1, f'Exclusão do pedido de compra #{pid}'))
+            elif ped['tipo'] == 'cafe':
+                db.execute('DELETE FROM cafe_estoque_entradas WHERE obs IN (?,?)',
+                           (_obs_cafe(pid), _obs_cafe(pid, True)))
             else:
                 for it in itens:
                     if not it['ref_id']:
@@ -454,7 +473,7 @@ def register(app, get_db):
                 flash(f'Entrada registrada. {ndiv} item(ns) com divergência foram enviados para revisão do comprador.', 'warning')
             else:
                 flash('Entrada registrada. Tudo conferido sem divergência.', 'success')
-            if ped['tipo'] == 'revenda':
+            if ped['tipo'] != 'insumos':
                 return redirect(url_for('oc_separacao', pid=pid))
             return redirect(url_for('oc_ver', pid=pid))
         db.close()
@@ -485,19 +504,27 @@ def register(app, get_db):
             db.execute('''INSERT INTO insumo_ajuste_log (insumo_id, data, estoque_cozinha_antes, estoque_central_antes,
                           estoque_cozinha_depois, estoque_central_depois, obs) VALUES (?,?,?,?,?,?,?)''',
                        (it['ref_id'], agora[:10], coz0, cen0, coz0 + add_coz, cen0 + add_cen, obs))
+        elif ped['tipo'] == 'cafe':
+            ins = _cafe_ins(it['ref_id'])
+            if ins:
+                db.execute('''INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
+                              VALUES (?, 'Fornecedor', 'Central', ?, ?, ?)''',
+                           (agora[:10], ins['nome'], round(qtd_rec * ins['tam_kg'], 4), _obs_cafe(ped['id'])))
         else:
             db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)+? WHERE id=?',
                        (qtd_rec, it['ref_id']))
 
     # ── Separação por PDV (revenda) ────────────────────────────────────────
-    PDVS_SEP = [d for d in DESTINOS['revenda'] if d != 'Central']
+    def _pdvs_sep(tipo):
+        return [d for d in DESTINOS[tipo] if d != 'Central']
 
     @app.route('/compras-pedidos/<int:pid>/separacao', methods=['GET', 'POST'])
     def oc_separacao(pid):
         db = get_db(); init_tables(db)
         ped, itens = _carregar(db, pid)
-        if not ped or ped['tipo'] != 'revenda':
+        if not ped or ped['tipo'] == 'insumos':
             db.close(); return redirect(url_for('oc_lista'))
+        PDVS_SEP = _pdvs_sep(ped['tipo'])
         if ped['status'] == 'aberto':
             db.close()
             flash('Confira a entrega antes de separar.', 'warning')
@@ -538,7 +565,13 @@ def register(app, get_db):
                         db.execute('INSERT INTO oc_distrib (item_id, destino, qtd_pedida, qtd_separada) VALUES (?,?,0,?)',
                                    (it['id'], d, q))
                     saida += q
-                if it['ref_id'] and saida > 0:
+                    if ped['tipo'] == 'cafe' and q > 0 and _cafe_ins(it['ref_id']):
+                        ins = _cafe_ins(it['ref_id'])
+                        db.execute('''INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
+                                      VALUES (?, 'Central', ?, ?, ?, ?)''',
+                                   (datetime.now().strftime('%Y-%m-%d'), d, ins['nome'],
+                                    round(q * ins['tam_kg'], 4), _obs_cafe(pid, True)))
+                if ped['tipo'] == 'revenda' and it['ref_id'] and saida > 0:
                     db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
                                (saida, it['ref_id']))
             db.execute("UPDATE oc_pedidos SET status='separado', separado_por=?, separado_em=? WHERE id=?",

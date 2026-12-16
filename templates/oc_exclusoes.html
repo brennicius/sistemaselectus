@@ -25,7 +25,7 @@
       <td class="fw-semibold">{{ e.excluido_por }}</td>
       <td>{{ e.motivo or '—' }}</td>
       <td class="text-muted">#{{ e.pedido_id }}</td>
-      <td><span class="badge {{ 'bg-primary' if e.tipo == 'insumos' else 'bg-success' }}">{{ 'Insumos' if e.tipo == 'insumos' else 'Revenda' }}</span></td>
+      <td><span class="badge {{ {'insumos':'bg-primary','revenda':'bg-success','cafe':'bg-warning text-dark'}.get(e.tipo, 'bg-secondary') }}">{{ TIPOS.get(e.tipo, e.tipo) }}</span></td>
       <td>{{ e.fornecedor }}</td>
       <td class="text-center">{% if e.data_pedido %}{{ e.data_pedido[8:10] }}/{{ e.data_pedido[5:7] }}/{{ e.data_pedido[:4] }}{% else %}—{% endif %}</td>
       <td class="text-center">{{ STATUS.get(e.status, e.status) }}

@@ -6804,7 +6804,7 @@ financeiro.init_app(app, get_db)
 movimentos.init_app(app, get_db)
 
 import compras_pedidos as _oc
-_oc.register(app, get_db)
+_oc.register(app, get_db, CAFE_FICHA_INSUMOS)
 
 
 if __name__ == '__main__':

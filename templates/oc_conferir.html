@@ -4,7 +4,7 @@
 <div class="page-header">
   <h1><i class="bi bi-clipboard-check me-2"></i>Conferir entrega · pedido #{{ ped.id }} · {{ ped.fornecedor }}</h1>
   <p class="mb-0">Digite o que <strong>chegou de fato</strong> e o preço que está na nota. Se estiver igual ao pedido, é só deixar como está.
-  Ao confirmar, a mercadoria entra no estoque {{ 'da Cozinha/Central' if ped.tipo == 'insumos' else 'Central' }} e as diferenças vão para revisão do comprador.</p>
+  Ao confirmar, a mercadoria entra no estoque {{ 'da Cozinha/Central' if ped.tipo == 'insumos' else ('de café da Central' if ped.tipo == 'cafe' else 'Central') }} e as diferenças vão para revisão do comprador.</p>
 </div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}

@@ -9,6 +9,7 @@
   <div class="d-flex gap-2">
     <a href="{{ url_for('oc_novo', tipo='insumos') }}" class="btn btn-primary"><i class="bi bi-plus-lg me-1"></i>Pedido de Insumos</a>
     <a href="{{ url_for('oc_novo', tipo='revenda') }}" class="btn btn-success"><i class="bi bi-plus-lg me-1"></i>Pedido de Revenda</a>
+    <a href="{{ url_for('oc_novo', tipo='cafe') }}" class="btn btn-warning"><i class="bi bi-cup-hot me-1"></i>Pedido de Café</a>
     <a href="{{ url_for('oc_exclusoes') }}" class="btn btn-outline-secondary"><i class="bi bi-clock-history me-1"></i>Histórico de exclusões</a>
   </div>
 </div>
@@ -62,7 +63,7 @@
   {% for p in pedidos %}
     <tr>
       <td class="text-muted">{{ p.id }}</td>
-      <td><span class="badge {{ 'bg-primary' if p.tipo == 'insumos' else 'bg-success' }}">{{ 'Insumos' if p.tipo == 'insumos' else 'Revenda' }}</span></td>
+      <td><span class="badge {{ {'insumos':'bg-primary','revenda':'bg-success','cafe':'bg-warning text-dark'}[p.tipo] }}">{{ {'insumos':'Insumos','revenda':'Revenda','cafe':'Café'}[p.tipo] }}</span></td>
       <td class="fw-semibold">{{ p.fornecedor }}</td>
       <td class="text-center">{% if p.data_pedido %}{{ p.data_pedido[8:10] }}/{{ p.data_pedido[5:7] }}/{{ p.data_pedido[:4] }}{% else %}—{% endif %}</td>
       <td class="text-center">{{ p.n_itens }}</td>
@@ -81,7 +82,7 @@
         <a href="{{ url_for('oc_ver', pid=p.id) }}" class="btn btn-sm btn-outline-secondary">Abrir</a>
         {% if p.status == 'aberto' %}
         <a href="{{ url_for('oc_conferir', pid=p.id) }}" class="btn btn-sm btn-primary">Conferir entrega</a>
-        {% elif p.status == 'recebido' and p.tipo == 'revenda' %}
+        {% elif p.status == 'recebido' and p.tipo != 'insumos' %}
         <a href="{{ url_for('oc_separacao', pid=p.id) }}" class="btn btn-sm btn-success">Separar por PDV</a>
         {% endif %}
         <form method="post" action="{{ url_for('oc_excluir', pid=p.id) }}" class="d-inline"

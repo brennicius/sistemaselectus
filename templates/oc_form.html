@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block title %}{{ 'Editar' if ped else 'Novo' }} Pedido de {{ 'Insumos' if tipo == 'insumos' else 'Revenda' }}{% endblock %}
+{% block title %}{{ 'Editar' if ped else 'Novo' }} Pedido de {{ {'insumos':'Insumos','revenda':'Revenda','cafe':'Café'}[tipo] }}{% endblock %}
 {% block content %}
 <div class="page-header">
   <h1><i class="bi bi-cart-plus me-2"></i>{{ 'Editar pedido #' ~ ped.id if ped else 'Novo pedido' }} · {{ TIPOS[tipo] }}</h1>
   <p class="mb-0">{% if tipo == 'insumos' %}Escolha o fornecedor: os produtos dele aparecem na lista. Digite a <strong>quantidade a comprar</strong> de cada um (na unidade da coluna Unid.). Se Cozinha ou Central é decidido pelo estoque na hora da entrada.
   {% else %}Escolha o produto, informe o preço unitário e a quantidade de cada destino. O total é calculado sozinho.{% endif %}
-  {% if tipo == 'revenda' %}<br>Para comprar o total e dividir entre os PDVs só na separação, use a coluna <strong>Dividir depois</strong>.{% endif %}</p>
+  {% if tipo == 'cafe' %}<br>Insumos das máquinas de café, em <strong>pacotes</strong>. Na entrada vão para o estoque de café da Central; na separação, para cada PDV.{% endif %}
+  {% if tipo != 'insumos' %}<br>Para comprar o total e dividir entre os PDVs só na separação, use a coluna <strong>Dividir depois</strong>.{% endif %}</p>
 </div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
@@ -95,7 +96,8 @@ tr.novo-prod td:first-child{background:#f0fff4}
 const PRODS = {{ produtos|tojson }};
 const DESTS = {{ destinos|tojson }};
 const ITENS = {{ itens|tojson }};
-const SEMDIV = {{ 'true' if tipo == 'revenda' else 'false' }};
+const SEMDIV = {{ 'false' if tipo == 'insumos' else 'true' }};
+const PERMITE_NOVO = {{ 'false' if tipo == 'cafe' else 'true' }};
 const CATS = {{ categorias|tojson }};
 const porNome = {}; PRODS.forEach(p => porNome[p.nome.toLowerCase()] = p);
 const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
@@ -186,7 +188,7 @@ function buscaProdutos(q) {
   const toIt = p => ({label: p.nome, sub: [p.fornecedor, p.preco ? brl(p.preco) : ''].filter(Boolean).join(' · '), p});
   const out = [];
   const exato = PRODS.some(p => norm(p.nome) === norm(q));
-  const novo = q && !exato ? [{novo: true, nome: q, label: `+ Cadastrar produto novo: "${q}"`,
+  const novo = PERMITE_NOVO && q && !exato ? [{novo: true, nome: q, label: `+ Cadastrar produto novo: "${q}"`,
                                sub: fornInp.value.trim() ? 'fornecedor ' + fornInp.value.trim() : 'escolha o fornecedor antes'}] : [];
   if (!f) return hits.slice(0, 60).map(toIt).concat(novo);
   const doForn = hits.filter(p => norm(p.fornecedor) === f), outros = hits.filter(p => norm(p.fornecedor) !== f);
