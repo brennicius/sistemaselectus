@@ -6,7 +6,7 @@ from flask import render_template, request, redirect, url_for, flash, jsonify
 
 TIPOS = {'insumos': 'Insumos (cozinha)', 'revenda': 'Revenda (PDVs)'}
 DESTINOS = {
-    'insumos': ['Cozinha', 'Central'],
+    'insumos': ['Compra', 'Cozinha', 'Central'],  # o pedido usa só 'Compra'; Cozinha/Central é escolhido na entrada
     'revenda': ['Amaro', 'Amaro 2', 'Portugues', 'Izabel', 'Agnus', 'CRIS',
                 'Bahia', 'Aeroporto', 'Central'],
 }
@@ -77,6 +77,10 @@ def init_tables(db):
     if 'destino_entrada' not in cols:
         db.execute('ALTER TABLE oc_itens ADD COLUMN destino_entrada TEXT')
     db.commit()
+
+
+def _dest_form(tipo):
+    return ['Compra'] if tipo == 'insumos' else DESTINOS[tipo]
 
 
 def _divergente(it):
@@ -270,7 +274,7 @@ def register(app, get_db):
         fo = _forn_oc(db)
         cats = _categorias(db, tipo)
         db.close()
-        return render_template('oc_form.html', tipo=tipo, fornecedores_oc=fo, categorias=cats, TIPOS=TIPOS, destinos=DESTINOS[tipo],
+        return render_template('oc_form.html', tipo=tipo, fornecedores_oc=fo, categorias=cats, TIPOS=TIPOS, destinos=_dest_form(tipo),
                                produtos=prods, ped=None, itens=[],
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
@@ -298,7 +302,7 @@ def register(app, get_db):
         cats = _categorias(db, ped['tipo'])
         db.close()
         return render_template('oc_form.html', tipo=ped['tipo'], fornecedores_oc=fo, categorias=cats, TIPOS=TIPOS,
-                               destinos=DESTINOS[ped['tipo']], produtos=prods, ped=ped, itens=itens,
+                               destinos=_dest_form(ped['tipo']), produtos=prods, ped=ped, itens=itens,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
     @app.route('/compras-pedidos/<int:pid>')
@@ -308,7 +312,7 @@ def register(app, get_db):
         db.close()
         if not ped:
             return redirect(url_for('oc_lista'))
-        usados = [d for d in DESTINOS[ped['tipo']] if any(d in it['dist'] for it in itens)]
+        usados = [d for d in DESTINOS[ped['tipo']] if d != 'Compra' and any(d in it['dist'] for it in itens)]
         tem_div = any(it['a_dividir'] > TOL for it in itens)
         return render_template('oc_ver.html', ped=ped, itens=itens, TIPOS=TIPOS, STATUS=STATUS,
                                destinos=usados, tem_div=tem_div)

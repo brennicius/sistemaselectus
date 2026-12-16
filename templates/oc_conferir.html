@@ -59,7 +59,7 @@
           <input name="entcoz_{{ it.id }}" class="form-control form-control-sm text-end ent-coz" inputmode="decimal" placeholder="Cozinha" aria-label="Quantidade para a Cozinha">
           <input name="entcen_{{ it.id }}" class="form-control form-control-sm text-end ent-cen" inputmode="decimal" placeholder="Central" aria-label="Quantidade para a Central">
         </div>
-        <div class="small text-muted">Pedido: {% if pc %}Cozinha {{ ('%g'|format(pc)).replace('.', ',') }}{% endif %}{% if pc and pn %} · {% endif %}{% if pn %}Central {{ ('%g'|format(pn)).replace('.', ',') }}{% endif %}</div>
+        <div class="small text-muted {{ 'd-none' if not (pc or pn) }}">Pedido: {% if pc %}Cozinha {{ ('%g'|format(pc)).replace('.', ',') }}{% endif %}{% if pc and pn %} · {% endif %}{% if pn %}Central {{ ('%g'|format(pn)).replace('.', ',') }}{% endif %}</div>
       </td>
       {% endif %}
       <td><input name="obs_{{ it.id }}" class="form-control form-control-sm" aria-label="Observação de {{ it.nome }}"></td>

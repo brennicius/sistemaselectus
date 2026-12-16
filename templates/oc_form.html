@@ -3,7 +3,8 @@
 {% block content %}
 <div class="page-header">
   <h1><i class="bi bi-cart-plus me-2"></i>{{ 'Editar pedido #' ~ ped.id if ped else 'Novo pedido' }} · {{ TIPOS[tipo] }}</h1>
-  <p class="mb-0">Escolha o produto, informe o preço unitário e a quantidade de cada destino. O total é calculado sozinho.
+  <p class="mb-0">{% if tipo == 'insumos' %}Escolha o fornecedor: os produtos dele aparecem na lista. Digite a <strong>quantidade a comprar</strong> de cada um (na unidade da coluna Unid.). Se Cozinha ou Central é decidido pelo estoque na hora da entrada.
+  {% else %}Escolha o produto, informe o preço unitário e a quantidade de cada destino. O total é calculado sozinho.{% endif %}
   {% if tipo == 'revenda' %}<br>Para comprar o total e dividir entre os PDVs só na separação, use a coluna <strong>Dividir depois</strong>.{% endif %}</p>
 </div>
 
@@ -36,16 +37,22 @@
 </div></div>
 
 
-<div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
+<div class="card shadow-sm" {% if tipo == 'insumos' %}style="max-width:1100px"{% endif %}><div class="card-body p-0"><div class="table-responsive">
 <table class="table table-sm align-middle mb-0" id="tab">
   <thead class="table-dark">
     <tr>
       <th style="min-width:260px">Produto</th>
+      {% if tipo == 'insumos' %}
+      <th class="text-center bg-primary" style="width:150px">Quantidade a comprar</th>
+      <th style="width:90px">Unid.</th>
+      <th style="width:120px">Preço unit. (R$)</th>
+      {% else %}
       <th style="width:70px">Unid.</th>
       <th style="width:110px">Preço unit. (R$)</th>
       {% for d in destinos %}<th class="text-center" style="width:80px">{{ d }}</th>{% endfor %}
-      {% if tipo == 'revenda' %}<th class="text-center" style="width:90px" title="Compra o total agora e divide entre os PDVs na separação">Dividir depois</th>{% endif %}
+      <th class="text-center" style="width:90px" title="Compra o total agora e divide entre os PDVs na separação">Dividir depois</th>
       <th class="text-end" style="width:80px">Qtd total</th>
+      {% endif %}
       <th class="text-end" style="width:110px">Total (R$)</th>
       <th style="width:36px"></th>
     </tr>
@@ -53,10 +60,10 @@
   <tbody id="linhas"></tbody>
   <tfoot>
     <tr class="table-light fw-bold">
-      <td colspan="{{ 3 + destinos|length + (1 if tipo == 'revenda' else 0) }}">
+      <td colspan="{{ 4 if tipo == 'insumos' else 3 + destinos|length + 1 }}">
         <button type="button" class="btn btn-sm btn-outline-primary" onclick="addLinha()"><i class="bi bi-plus-lg me-1"></i>Adicionar produto</button>
       </td>
-      <td class="text-end" id="tot_qtd">0</td>
+      <td class="text-end {{ 'd-none' if tipo == 'insumos' }}" id="tot_qtd">0</td>
       <td class="text-end" id="tot_val">R$ 0,00</td>
       <td></td>
     </tr>
@@ -197,15 +204,22 @@ function addLinha(it) {
            <input type="hidden" name="item_novo" class="novo" value="">
            <select name="item_cat" class="form-select form-select-sm mt-1 cat d-none" aria-label="Categoria do produto novo">
              <option value="">Categoria do produto novo…</option>${CATS.map(c => `<option>${esc(c)}</option>`).join('')}
-           </select></td>
-           <td><input name="item_unid" class="form-control form-control-sm unid" value="${it && it.unidade ? it.unidade : ''}"></td>
-           <td><input name="item_preco" class="form-control form-control-sm preco text-end" inputmode="decimal" value="${it && it.preco_unit != null ? String(it.preco_unit).replace('.', ',') : ''}"></td>`;
-  DESTS.forEach(d => {
-    const q = it && it.dist[d] ? String(it.dist[d].qtd_pedida).replace('.', ',') : '';
-    h += `<td><input name="dest_${d}" class="form-control form-control-sm q text-center" inputmode="decimal" value="${q}" aria-label="${d}"></td>`;
-  });
-  if (SEMDIV) h += `<td><input name="item_semdiv" class="form-control form-control-sm q text-center bg-light" inputmode="decimal" value="${it && it.a_dividir > 0.005 ? String(it.a_dividir).replace('.', ',') : ''}" aria-label="Dividir depois"></td>`;
-  h += `<td class="text-end qt">0</td><td class="text-end vt">R$ 0,00</td>
+           </select></td>`;
+  const unidPreco = `<td><input name="item_unid" class="form-control form-control-sm unid" value="${it && it.unidade ? esc(it.unidade) : ''}" aria-label="Unidade"></td>
+           <td><input name="item_preco" class="form-control form-control-sm preco text-end" inputmode="decimal" value="${it && it.preco_unit != null ? String(it.preco_unit).replace('.', ',') : ''}" aria-label="Preço unitário"></td>`;
+  if (!SEMDIV) {
+    // insumos: uma quantidade só (Cozinha ou Central é escolhido na entrada)
+    const q = it && it.qtd_pedida ? String(it.qtd_pedida).replace('.', ',') : '';
+    h += `<td><input name="dest_Compra" class="form-control form-control-sm q text-center fw-bold border-primary" inputmode="decimal" value="${q}" aria-label="Quantidade a comprar" placeholder="0"></td>` + unidPreco;
+  } else {
+    h += unidPreco;
+    DESTS.forEach(d => {
+      const q = it && it.dist[d] ? String(it.dist[d].qtd_pedida).replace('.', ',') : '';
+      h += `<td><input name="dest_${d}" class="form-control form-control-sm q text-center" inputmode="decimal" value="${q}" aria-label="${d}"></td>`;
+    });
+    h += `<td><input name="item_semdiv" class="form-control form-control-sm q text-center bg-light" inputmode="decimal" value="${it && it.a_dividir > 0.005 ? String(it.a_dividir).replace('.', ',') : ''}" aria-label="Dividir depois"></td>`;
+  }
+  h += `<td class="text-end qt ${SEMDIV ? '' : 'd-none'}">0</td><td class="text-end vt">R$ 0,00</td>
         <td><button type="button" class="btn btn-sm btn-link text-danger p-0" title="Remover" onclick="this.closest('tr').remove();calc()"><i class="bi bi-x-lg"></i></button></td>`;
   tr.innerHTML = h;
   document.getElementById('linhas').appendChild(tr);
