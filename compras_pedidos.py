@@ -68,6 +68,18 @@ def init_tables(db):
             recebido_por TEXT, separado_por TEXT, estoque_desfeito INTEGER DEFAULT 0,
             excluido_por TEXT, motivo TEXT, excluido_em TEXT
         );
+        CREATE TABLE IF NOT EXISTS oc_referencia (
+            pdv TEXT NOT NULL,
+            produto TEXT NOT NULL,
+            planograma REAL,
+            semana REAL,
+            PRIMARY KEY (pdv, produto)
+        );
+        CREATE TABLE IF NOT EXISTS oc_referencia_info (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            fonte TEXT,
+            atualizado_em TEXT
+        );
         CREATE TABLE IF NOT EXISTS oc_distrib (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id INTEGER NOT NULL REFERENCES oc_itens(id) ON DELETE CASCADE,
@@ -117,6 +129,14 @@ def _produtos(db, tipo):
     else:
         rows = db.execute('''SELECT id, nome, unidade, preco, fornecedor FROM estoque_revenda
                              WHERE pdv='Central' AND ativo=1 ORDER BY nome COLLATE NOCASE''').fetchall()
+        refs = {}
+        for r in db.execute('SELECT * FROM oc_referencia').fetchall():
+            refs.setdefault(r['produto'], {})[r['pdv']] = [r['planograma'], r['semana']]
+        out = [dict(r) for r in rows]
+        for d in out:
+            if d['nome'] in refs:
+                d['ref'] = refs[d['nome']]
+        return out
     return [dict(r) for r in rows]
 
 
@@ -397,6 +417,27 @@ def register(app, get_db, cafe_insumos=None):
         db.commit(); db.close()
         flash(f'Pedido #{pid} excluído e guardado no histórico de exclusões.' + (' A entrada no estoque foi desfeita.' if desfeito else ''), 'success')
         return redirect(url_for('oc_lista'))
+
+    @app.route('/compras-pedidos/referencia', methods=['GET', 'POST'])
+    def oc_referencia():
+        """Planograma (PDV abastecido) e venda estimada da semana por PDV x produto, vindos dos
+        orçamentos da reestruturação (script exportar_referencia_pedidos.py). POST JSON substitui tudo."""
+        db = get_db(); init_tables(db)
+        if request.method == 'POST':
+            d = request.get_json(force=True) or {}
+            itens = d.get('itens') or []
+            db.execute('DELETE FROM oc_referencia')
+            for it in itens:
+                db.execute('INSERT OR REPLACE INTO oc_referencia (pdv, produto, planograma, semana) VALUES (?,?,?,?)',
+                           (it['pdv'], it['produto'], it.get('planograma'), it.get('semana')))
+            db.execute('INSERT OR REPLACE INTO oc_referencia_info (id, fonte, atualizado_em) VALUES (1,?,?)',
+                       (d.get('fonte'), datetime.now().strftime('%Y-%m-%d %H:%M')))
+            db.commit(); db.close()
+            return jsonify(ok=True, n=len(itens))
+        info = db.execute('SELECT * FROM oc_referencia_info WHERE id=1').fetchone()
+        n = db.execute('SELECT pdv, COUNT(*) FROM oc_referencia GROUP BY pdv').fetchall()
+        db.close()
+        return jsonify(info=dict(info) if info else None, por_pdv={r[0]: r[1] for r in n})
 
     @app.route('/compras-pedidos/exclusoes')
     def oc_exclusoes():

@@ -6,6 +6,7 @@
   <p class="mb-0">{% if tipo == 'insumos' %}Escolha o fornecedor: os produtos dele aparecem na lista. Digite a <strong>quantidade a comprar</strong> de cada um (na unidade da coluna Unid.). Se Cozinha ou Central é decidido pelo estoque na hora da entrada.
   {% else %}Escolha o produto, informe o preço unitário e a quantidade de cada destino. O total é calculado sozinho.{% endif %}
   {% if tipo == 'cafe' %}<br>Insumos das máquinas de café, em <strong>pacotes</strong>. Na entrada vão para o estoque de café da Central; na separação, para cada PDV.{% endif %}
+  {% if tipo == 'revenda' %}<br>Embaixo de cada PDV: <b class="text-primary">P</b> = quantidade do planograma (PDV abastecido) · <b class="text-success">S</b> = venda estimada da semana (estudo da reestruturação).{% endif %}
   {% if tipo != 'insumos' %}<br>Para comprar o total e dividir entre os PDVs só na separação, use a coluna <strong>Dividir depois</strong>.{% endif %}</p>
 </div>
 
@@ -101,6 +102,8 @@
 .ac-sep{padding:.25rem .75rem;font-size:.75em;color:#6c757d;background:#f8f9fa;text-transform:uppercase;letter-spacing:.03em}
 .ac-vazio{padding:.4rem .75rem;color:#6c757d;font-size:.9em}
 .ac-novo{color:#198754;font-weight:600}
+.ref-hint{font-size:.68rem;line-height:1.1;color:#6c757d;text-align:center;white-space:nowrap;margin-top:2px}
+.ref-hint b{color:#0d6efd;font-weight:600}.ref-hint i{color:#198754;font-style:normal;font-weight:600}
 tr.novo-prod td:first-child{background:#f0fff4}
 </style>
 <script>
@@ -235,10 +238,23 @@ function addLinha(it) {
   h += `<td class="text-end qt ${SEMDIV ? '' : 'd-none'}">0</td><td class="text-end vt">R$ 0,00</td>
         <td><button type="button" class="btn btn-sm btn-link text-danger p-0" title="Remover" onclick="this.closest('tr').remove();calc()"><i class="bi bi-x-lg"></i></button></td>`;
   tr.innerHTML = h;
+  if (SEMDIV) DESTS.forEach(d => {
+    const inp = tr.querySelector(`[name="dest_${d}"]`);
+    if (inp) { const hint = document.createElement('div'); hint.className = 'ref-hint'; hint.dataset.pdv = d; inp.after(hint); }
+  });
+  const mostraRef = p => tr.querySelectorAll('.ref-hint').forEach(el => {
+    const r = p && p.ref && p.ref[el.dataset.pdv];
+    if (!r) { el.innerHTML = ''; el.title = ''; return; }
+    const f = v => v == null ? '–' : String(Math.round(v * 10) / 10).replace('.', ',');
+    el.innerHTML = `<b>P ${f(r[0])}</b> · <i>S ${f(r[1])}</i>`;
+    el.title = `Planograma: ${f(r[0])} · Venda estimada da semana: ${f(r[1])}`;
+  });
+  if (it && it.ref_id) mostraRef(PRODS.find(x => String(x.id) === String(it.ref_id)));
   document.getElementById('linhas').appendChild(tr);
   const nome = tr.querySelector('.nome');
   const aplicar = p => {
     tr.querySelector('.ref').value = p ? p.id : '';
+    mostraRef(p);
     if (p) {
       nome.value = p.nome;
       tr.querySelector('.unid').value = p.unidade || '';
