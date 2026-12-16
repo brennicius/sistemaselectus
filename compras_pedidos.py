@@ -7,8 +7,9 @@ from flask import render_template, request, redirect, url_for, flash, jsonify
 TIPOS = {'insumos': 'Insumos (cozinha)', 'revenda': 'Revenda (PDVs)'}
 DESTINOS = {
     'insumos': ['Compra', 'Cozinha', 'Central'],  # o pedido usa só 'Compra'; Cozinha/Central é escolhido na entrada
-    'revenda': ['Amaro', 'Amaro 2', 'Portugues', 'Izabel', 'Agnus', 'CRIS',
-                'Bahia', 'Aeroporto', 'Central'],
+    # mesma sequência das colunas "Comprar" da planilha de reposição; Central sempre por último
+    'revenda': ['Portugues', 'Amaro', 'Izabel', 'Amaro 2', 'Agnus', 'Aeroporto',
+                'Hosp. Bahia', 'Bahia Concierge', 'CRIS', 'Central'],
 }
 STATUS = {'aberto': 'Aguardando entrega', 'recebido': 'Recebido',
           'separado': 'Separado / expedido'}
