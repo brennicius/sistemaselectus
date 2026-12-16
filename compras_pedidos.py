@@ -9,7 +9,7 @@ DESTINOS = {
     'insumos': ['Compra', 'Cozinha', 'Central'],  # o pedido usa só 'Compra'; Cozinha/Central é escolhido na entrada
     # mesma sequência das colunas "Comprar" da planilha de reposição; Central sempre por último
     'revenda': ['Portugues', 'Amaro', 'Izabel', 'Amaro 2', 'Agnus', 'Aeroporto',
-                'Hosp. Bahia', 'Bahia Concierge', 'CRIS', 'Central'],
+                'Hosp. Bahia', 'Bahia Concierge', 'Central'],
 }
 STATUS = {'aberto': 'Aguardando entrega', 'recebido': 'Recebido',
           'separado': 'Separado / expedido'}
