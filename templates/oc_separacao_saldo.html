@@ -1,0 +1,97 @@
+{% extends "base.html" %}
+{% block title %}Nova separação do saldo · pedido #{{ ped.id }}{% endblock %}
+{% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
+{% block content %}
+<div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-arrow-repeat me-2"></i>Nova separação do saldo · pedido #{{ ped.id }} · {{ ped.fornecedor }}</h1>
+    <p class="mb-0">Produtos desta nota já separados que ainda têm saldo na Central. Em cada PDV aparece o que <b>já foi enviado</b>;
+      digite embaixo quanto vai <b>agora</b>. Marque o <b>✔</b> e confirme. Não dá para enviar mais que o saldo desta nota.</p>
+  </div>
+  <a href="{{ url_for('oc_separacao', pid=ped.id) }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Voltar à separação</a>
+</div>
+
+{% with messages = get_flashed_messages(with_categories=true) %}
+  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
+{% endwith %}
+
+{% if not itens %}
+<div class="alert alert-success">Nenhum saldo desta nota na Central: tudo o que chegou já foi enviado ou baixado.</div>
+{% else %}
+<style>
+#sal .ja{font-size:.8rem;color:#495057;background:#e9ecef;border-radius:4px;padding:1px 0;margin-bottom:3px;font-weight:600}
+#sal .ja::before{content:"já foi ";font-weight:400;color:#6c757d}
+#sal input.add.tem{background:#cfe2ff;border-color:#0d6efd;font-weight:700}
+#sal tr.conferido td{background:#e6f4ea}
+#sal thead th.bx{background:#7a4a00}
+#sal .saldo{font-size:1.05rem}
+</style>
+<form method="post" onsubmit="return confirmar()">
+<div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive" style="max-height:calc(100vh - 130px);overflow:auto">
+<table class="table table-sm align-middle mb-0" id="sal">
+  <thead class="table-dark" style="position:sticky;top:0;z-index:5"><tr>
+    <th style="min-width:200px">Produto</th><th class="text-center">✔</th>
+    <th class="text-end text-nowrap" title="Recebido nesta nota − enviado − avaria − consumo">Saldo da nota</th>
+    {% if ped.tipo == 'revenda' %}<th class="text-end text-nowrap" title="Estoque atual do produto na Central (todas as notas)">Estoque Central</th>{% endif %}
+    {% for d in pdvs %}<th class="text-center text-nowrap">{{ d }}</th>{% endfor %}
+    <th class="text-center text-nowrap bx">Avaria</th><th class="text-center text-nowrap bx">Consumo interno</th>
+    <th class="text-end text-nowrap">Fica na Central</th>
+  </tr></thead>
+  <tbody>
+  {% for it in itens %}
+    <tr data-saldo="{{ it.saldo }}">
+      <td class="fw-semibold">{{ it.nome }} <span class="text-muted small fw-normal">{{ it.unidade or '' }}</span>
+        <div class="small text-muted fw-normal">chegou {{ fmt(it.qtd_recebida) }} · enviado {{ fmt(it.enviado) }}{% if it.qtd_avaria %} · avaria {{ fmt(it.qtd_avaria) }}{% endif %}{% if it.qtd_consumo %} · consumo {{ fmt(it.qtd_consumo) }}{% endif %}</div>
+        <input name="obsb_{{ it.id }}" class="form-control form-control-sm mt-1 obsb d-none" placeholder="Motivo da avaria / consumo"></td>
+      <td class="text-center"><input type="checkbox" name="ok_{{ it.id }}" value="1" class="form-check-input ok" style="width:1.4em;height:1.4em" aria-label="{{ it.nome }} nova separação"></td>
+      <td class="text-end fw-bold saldo">{{ fmt(it.saldo) }}</td>
+      {% if ped.tipo == 'revenda' %}<td class="text-end text-muted">{{ fmt(it.est_central) if it.est_central is not none else '—' }}</td>{% endif %}
+      {% for d in pdvs %}
+      <td class="text-center">
+        <div class="ja" title="Já enviado para {{ d }} nesta nota">{{ fmt((it.dist.get(d) or {}).get('qtd_separada')) }}</div>
+        <input name="add_{{ it.id }}_{{ d }}" class="form-control form-control-sm text-center add q" style="min-width:60px" inputmode="decimal"
+               onfocus="this.select()" placeholder="0" aria-label="{{ it.nome }} enviar agora para {{ d }}"></td>
+      {% endfor %}
+      <td><input name="avaria_{{ it.id }}" class="form-control form-control-sm text-center q bx-in" style="min-width:62px" inputmode="decimal" onfocus="this.select()" placeholder="0" aria-label="{{ it.nome }} avaria"></td>
+      <td><input name="consumo_{{ it.id }}" class="form-control form-control-sm text-center q bx-in" style="min-width:62px" inputmode="decimal" onfocus="this.select()" placeholder="0" aria-label="{{ it.nome }} consumo interno"></td>
+      <td class="text-end fw-semibold sobra"></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div></div>
+<div class="card shadow-sm mt-3"><div class="card-body d-flex gap-2 align-items-end flex-wrap">
+  <div>
+    <label class="form-label fw-semibold" for="separado_por">Quem separou</label>
+    <input type="text" id="separado_por" name="separado_por" class="form-control" required>
+  </div>
+  <button class="btn btn-primary"><i class="bi bi-truck me-1"></i>Confirmar nova separação</button>
+</div></div>
+</form>
+<script>
+const num = s => { s = (s || '').toString().trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
+function calc() {
+  document.querySelectorAll('#sal tbody tr').forEach(tr => {
+    let t = 0; tr.querySelectorAll('.q').forEach(i => t += num(i.value));
+    const sob = Math.round((parseFloat(tr.dataset.saldo) - t) * 100) / 100;
+    const c = tr.querySelector('.sobra');
+    c.textContent = sob.toLocaleString('pt-BR');
+    c.classList.toggle('text-danger', sob < 0);
+    tr.querySelectorAll('.add').forEach(i => i.classList.toggle('tem', num(i.value) > 0));
+    if (t > 0 && !tr.dataset.mexeu) { tr.querySelector('.ok').checked = true; tr.dataset.mexeu = 1; }
+    tr.classList.toggle('conferido', tr.querySelector('.ok').checked);
+    tr.querySelector('.obsb').classList.toggle('d-none', ![...tr.querySelectorAll('.bx-in')].some(i => num(i.value) > 0));
+  });
+}
+function confirmar() {
+  const marc = [...document.querySelectorAll('#sal .ok:checked')].map(i => i.closest('tr'));
+  if (!marc.length) { alert('Marque o ✔ dos produtos desta nova separação.'); return false; }
+  if (marc.some(tr => tr.querySelector('.sobra').classList.contains('text-danger'))) {
+    alert('Algum produto está saindo mais do que o saldo desta nota. Corrija antes de confirmar.'); return false; }
+  return confirm(`Confirmar a nova separação de ${marc.length} produto(s) e tirar do Estoque Central?`);
+}
+document.querySelectorAll('#sal .q').forEach(i => i.addEventListener('input', calc));
+document.querySelectorAll('#sal .ok').forEach(i => i.addEventListener('change', calc)); calc();
+</script>
+{% endif %}
+{% endblock %}

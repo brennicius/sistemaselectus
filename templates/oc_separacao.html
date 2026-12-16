@@ -13,13 +13,20 @@
     {% else %}Em cada PDV: em cima, o <b>planejado</b> no pedido (não muda); embaixo, o que está sendo <b>enviado</b> (já vem igual ao planejado, mude se precisar).
     Avaria e consumo interno também saem do Estoque Central. Marque o <b>✔</b> dos produtos que já separou e confirme; dá para separar uma parte agora e o resto depois.{% endif %}</p>
   </div>
-  <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer me-1"></i>Imprimir</button>
+  <div class="d-flex gap-2">
+    {% if n_saldo %}<a href="{{ url_for('oc_separacao_saldo', pid=ped.id) }}" class="btn btn-primary"><i class="bi bi-arrow-repeat me-1"></i>Nova separação do saldo ({{ n_saldo }})</a>{% endif %}
+    <button class="btn btn-outline-secondary" onclick="window.print()"><i class="bi bi-printer me-1"></i>Imprimir</button>
+  </div>
 </div>
 
 {% with messages = get_flashed_messages(with_categories=true) %}
   {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
 {% endwith %}
 
+{% if n_saldo %}
+<div class="alert alert-info py-2"><i class="bi bi-box-seam me-1"></i>
+  {{ n_saldo }} produto(s) já separado(s) ainda têm saldo desta nota na Central. Use <b>Nova separação do saldo</b> para enviar mais para os PDVs.</div>
+{% endif %}
 {% if ped.status != 'separado' and n_sep %}
 <div class="alert alert-warning py-2"><i class="bi bi-hourglass-split me-1"></i>
   Separação parcial: faltam <b>{{ n_tot - n_sep }}</b> produto(s) desta nota.</div>
@@ -68,7 +75,16 @@
     <td class="text-end">{{ fmt(it.qtd_consumo) if it.qtd_consumo }}</td><td class="small">{{ it.obs_baixa or '' }}</td><td class="small">{{ it.sep_por or '' }}</td></tr>{% endfor %}</tbody>
 </table></div></div>
 {% endif %}
-{% else %}
+{% endif %}
+{% if log %}
+<div class="card shadow-sm mt-3" style="max-width:900px"><div class="card-header fw-bold"><i class="bi bi-arrow-repeat me-1"></i>Separações do saldo (depois da primeira)</div>
+<div class="card-body p-0"><table class="table table-sm mb-0">
+  <thead><tr><th>Quando</th><th>Produto</th><th>Destino</th><th class="text-end">Qtd.</th><th>Por</th></tr></thead>
+  <tbody>{% for l in log %}<tr><td class="small text-nowrap">{{ l.em[8:10] }}/{{ l.em[5:7] }} {{ l.em[11:16] }}</td><td>{{ l.nome }}</td>
+    <td>{{ l.destino }}</td><td class="text-end fw-semibold">{{ fmt(l.qtd) }}</td><td class="small">{{ l.por }}</td></tr>{% endfor %}</tbody>
+</table></div></div>
+{% endif %}
+{% if ped.status != 'separado' %}
 <form method="post" onsubmit="return confirmarSep()">
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive" style="max-height:calc(100vh - 130px);overflow:auto">
 <table class="table table-sm align-middle mb-0" id="sep">
