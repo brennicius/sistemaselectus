@@ -38,6 +38,17 @@
 </div></div>
 
 
+<div class="d-flex align-items-center gap-2 mb-2 flex-wrap" {% if tipo == 'insumos' %}style="max-width:1100px"{% endif %}>
+  <div class="input-group" style="max-width:460px">
+    <span class="input-group-text"><i class="bi bi-search"></i></span>
+    <input type="search" id="filtro" class="form-control" placeholder="Buscar produto na lista…" autocomplete="off" aria-label="Buscar produto na lista">
+  </div>
+  <div class="form-check ms-1">
+    <input class="form-check-input" type="checkbox" id="so_qtd">
+    <label class="form-check-label small" for="so_qtd">Mostrar só o que tem quantidade</label>
+  </div>
+  <span class="small text-muted" id="filtro_info"></span>
+</div>
 <div class="card shadow-sm" {% if tipo == 'insumos' %}style="max-width:1100px"{% endif %}><div class="card-body p-0"><div class="table-responsive">
 <table class="table table-sm align-middle mb-0" id="tab">
   <thead class="table-dark">
@@ -268,10 +279,43 @@ function calc() {
     tq += q; tv += v;
   });
   document.getElementById('tot_qtd').textContent = tq.toLocaleString('pt-BR');
+  if (typeof filtrar === 'function' && document.getElementById('so_qtd').checked === false && document.getElementById('filtro').value) filtrar();
   document.getElementById('tot_val').textContent = brl(tv);
 }
 
 if (ITENS.length) ITENS.forEach(addLinha); else for (let i = 0; i < 5; i++) addLinha();
+// Filtro da tabela: digita e a lista vai se reduzindo
+const filtro = document.getElementById('filtro'), soQtd = document.getElementById('so_qtd');
+function filtrar() {
+  const q = norm(filtro.value.trim());
+  let vis = 0, tot = 0;
+  document.querySelectorAll('#linhas tr').forEach(tr => {
+    const nome = tr.querySelector('.nome').value;
+    const tem = [...tr.querySelectorAll('.q')].some(i => num(i.value) > 0);
+    const vazia = !nome.trim();
+    const ok = (!q || norm(nome).includes(q) || (vazia && !soQtd.checked)) && (!soQtd.checked || tem);
+    tr.classList.toggle('d-none', !ok);
+    if (!vazia) { tot++; if (ok) vis++; }
+  });
+  const info = document.getElementById('filtro_info');
+  if (q && !vis) info.innerHTML = 'Não está na lista. Aperte <strong>Enter</strong> para buscar no cadastro.';
+  else info.textContent = (q || soQtd.checked) ? `${vis} de ${tot} produtos` : '';
+}
+filtro.addEventListener('input', filtrar);
+soQtd.addEventListener('change', filtrar);
+filtro.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { filtro.value = ''; filtrar(); }
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const visiveis = [...document.querySelectorAll('#linhas tr:not(.d-none)')].filter(tr => tr.querySelector('.nome').value.trim());
+  if (visiveis.length) { visiveis[0].querySelector('.q').focus(); return; }
+  // não está na lista: abre uma linha nova com o texto e a busca do cadastro
+  const txt = filtro.value.trim();
+  let tr = [...document.querySelectorAll('#linhas tr')].find(t => !t.querySelector('.nome').value.trim());
+  if (!tr) { addLinha(); tr = document.querySelector('#linhas tr:last-child'); }
+  filtro.value = ''; filtrar();
+  const n = tr.querySelector('.nome'); n.value = txt; n.focus(); n.dispatchEvent(new Event('input'));
+});
 document.getElementById('frm').addEventListener('submit', e => {
   const soltos = [...document.querySelectorAll('#linhas tr')].filter(tr => {
     const tem = [...tr.querySelectorAll('.q')].some(i => num(i.value) > 0);
