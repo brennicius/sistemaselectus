@@ -145,21 +145,32 @@ autocompletar(fornInp, q => FORNS.filter(f => norm(f).includes(norm(q)))
     .map(f => ({label: f, valor: f, sub: PRODS.filter(p => p.fornecedor === f).length + ' produtos'})),
   it => { fornInp.value = it.valor; carregarDoFornecedor(); });
 fornInp.addEventListener('change', () => carregarDoFornecedor());
-function linhaVazia(tr) {
-  return !tr.querySelector('.nome').value.trim() && ![...tr.querySelectorAll('.q')].some(i => i.value.trim());
-}
+const temQtd = tr => [...tr.querySelectorAll('.q')].some(i => num(i.value) > 0);
+const linhaVazia = tr => !temQtd(tr) && tr.querySelector('.novo').value !== '1';
+let ultimoForn = norm(fornInp.value.trim());
 function carregarDoFornecedor() {
   const f = norm(fornInp.value.trim()), info = document.getElementById('forn_info');
+  if (f === ultimoForn && info.innerHTML) return;
+  ultimoForn = f;
   if (!f) { info.textContent = ''; return; }
   const doForn = PRODS.filter(p => norm(p.fornecedor) === f).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
-  if (!doForn.length) { info.textContent = 'Nenhum produto cadastrado com esse fornecedor. Digite o nome do produto para cadastrar.'; return; }
-  const ja = new Set([...document.querySelectorAll('#linhas .ref')].map(i => i.value).filter(Boolean));
+  if (!doForn.length) {
+    document.querySelectorAll('#linhas tr').forEach(tr => { if (linhaVazia(tr)) tr.remove(); });
+    for (let i = 0; i < 3; i++) addLinha();
+    info.textContent = 'Nenhum produto cadastrado com esse fornecedor. Digite o nome do produto para cadastrar.'; return;
+  }
   document.querySelectorAll('#linhas tr').forEach(tr => { if (linhaVazia(tr)) tr.remove(); });
+  const ja = new Set([...document.querySelectorAll('#linhas .ref')].map(i => i.value).filter(Boolean));
+  const deOutro = [...document.querySelectorAll('#linhas tr')].filter(tr => {
+    const p = PRODS.find(x => String(x.id) === tr.querySelector('.ref').value);
+    return p && norm(p.fornecedor) !== f;
+  }).map(tr => tr.querySelector('.nome').value);
   let n = 0;
   doForn.forEach(p => { if (!ja.has(String(p.id))) { addLinha({nome: p.nome, ref_id: p.id, unidade: p.unidade, preco_unit: p.preco, dist: {}}); n++; } });
   addLinha();
-  info.innerHTML = `<i class="bi bi-check2-circle text-success"></i> ${doForn.length} produto(s) de ${esc(fornInp.value.trim())} na lista` +
-    (n ? '' : ' (já estavam)') + '. Preencha só as quantidades do que vai comprar; linhas sem quantidade não entram no pedido.';
+  info.innerHTML = `<i class="bi bi-check2-circle text-success"></i> ${doForn.length} produto(s) de ${esc(fornInp.value.trim())} na lista. ` +
+    'Preencha só as quantidades do que vai comprar; linhas sem quantidade não entram no pedido.' +
+    (deOutro.length ? `<div class="text-warning-emphasis"><i class="bi bi-exclamation-triangle"></i> Continuam no pedido, com quantidade, produtos de outro fornecedor: ${deOutro.map(esc).join(', ')}.</div>` : '');
 }
 function buscaProdutos(q) {
   const f = norm(fornInp.value.trim());
