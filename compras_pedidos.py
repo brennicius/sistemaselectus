@@ -14,7 +14,7 @@ DESTINOS = {
     'cafe': ['Portugues', 'Amaro', 'Izabel', 'Central'],  # PDVs com máquina de café
 }
 STATUS = {'aberto': 'Aguardando entrega', 'recebido': 'Recebido',
-          'separado': 'Separado / expedido'}
+          'separado': 'Baixado 100%'}
 TOL = 0.005  # diferença mínima para contar divergência
 
 
@@ -91,6 +91,11 @@ def init_tables(db):
     cols = [r[1] for r in db.execute('PRAGMA table_info(oc_itens)').fetchall()]
     if 'destino_entrada' not in cols:
         db.execute('ALTER TABLE oc_itens ADD COLUMN destino_entrada TEXT')
+    # separação por produto (parcial): quando/quem separou, avaria e consumo interno baixados da Central
+    for c, t in (('sep_em', 'TEXT'), ('sep_por', 'TEXT'), ('qtd_avaria', 'REAL'), ('qtd_consumo', 'REAL'),
+                 ('obs_baixa', 'TEXT')):
+        if c not in cols:
+            db.execute(f'ALTER TABLE oc_itens ADD COLUMN {c} {t}')
     db.commit()
 
 
@@ -278,6 +283,7 @@ def register(app, get_db, cafe_insumos=None):
         for p in peds:
             its = db.execute('SELECT * FROM oc_itens WHERE pedido_id=?', (p['id'],)).fetchall()
             p['n_div'] = sum(1 for it in its if _divergente(it) and not it['revisado'])
+            p['n_sep'] = sum(1 for it in its if it['sep_em'])
         ndiv = contar_divergencias(db)
         fornecedores = [r[0] for r in db.execute(
             'SELECT DISTINCT fornecedor FROM oc_pedidos ORDER BY fornecedor COLLATE NOCASE').fetchall()]
@@ -394,8 +400,9 @@ def register(app, get_db, cafe_insumos=None):
                 for it in itens:
                     if not it['ref_id']:
                         continue
-                    saida = sum((d['qtd_separada'] or 0) for k, d in it['dist'].items() if k != 'Central') \
-                        if ped['status'] == 'separado' else 0
+                    saiu = ped['status'] == 'separado' or it['sep_em']
+                    saida = (sum((d['qtd_separada'] or 0) for k, d in it['dist'].items() if k != 'Central')
+                             + (it['qtd_avaria'] or 0) + (it['qtd_consumo'] or 0)) if saiu else 0
                     liquido = (it['qtd_recebida'] or 0) - saida
                     if abs(liquido) > TOL:
                         db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
@@ -403,7 +410,8 @@ def register(app, get_db, cafe_insumos=None):
         snap = [{'nome': it['nome'], 'unidade': it['unidade'], 'qtd_pedida': it['qtd_pedida'],
                  'preco_unit': it['preco_unit'], 'qtd_recebida': it['qtd_recebida'], 'preco_nf': it['preco_nf'],
                  'dist': {k: {'pedida': v['qtd_pedida'], 'separada': v['qtd_separada']} for k, v in it['dist'].items()},
-                 'a_dividir': it['a_dividir']} for it in itens]
+                 'a_dividir': it['a_dividir'], 'avaria': it['qtd_avaria'], 'consumo': it['qtd_consumo'],
+                 'separado_em': it['sep_em'], 'separado_por': it['sep_por']} for it in itens]
         db.execute('''INSERT INTO oc_exclusoes (pedido_id, tipo, fornecedor, data_pedido, data_prevista, status, total,
                       n_itens, itens_json, nf_numero, recebido_por, separado_por, estoque_desfeito, excluido_por,
                       motivo, excluido_em) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
@@ -570,24 +578,24 @@ def register(app, get_db, cafe_insumos=None):
             db.close()
             flash('Confira a entrega antes de separar.', 'warning')
             return redirect(url_for('oc_conferir', pid=pid))
-        # sugestão: o que foi pedido para cada PDV (proporcional se chegou menos); sem divisão = 0
+        # planejado = o que foi pedido para cada PDV (sem divisão = 0); o editável começa igual ao planejado
         for it in itens:
             rec = it['qtd_recebida'] or 0
             ped_tot = it['qtd_pedida'] or 0
             fator = (rec / ped_tot) if ped_tot and rec < ped_tot - TOL else 1
-            it['sug'] = {}
+            it['sug'], it['plan'] = {}, {}
             for d in PDVS_SEP:
                 dist = it['dist'].get(d)
+                it['plan'][d] = dist['qtd_pedida'] if dist else 0
+                # editável começa com o planejado (o "Fica na Central" fica vermelho se passar do que chegou)
                 if dist and dist['qtd_separada'] is not None:
                     it['sug'][d] = dist['qtd_separada']
-                elif dist:
-                    it['sug'][d] = round(dist['qtd_pedida'] * fator, 2)
                 else:
-                    it['sug'][d] = 0
+                    it['sug'][d] = it['plan'][d]
         if request.method == 'POST':
             if ped['status'] == 'separado':
                 db.close()
-                flash('Separação já foi confirmada.', 'info')
+                flash('Este pedido já está baixado 100%.', 'info')
                 return redirect(url_for('oc_separacao', pid=pid))
             f = request.form
             quem = f.get('separado_por', '').strip()
@@ -595,7 +603,11 @@ def register(app, get_db, cafe_insumos=None):
                 db.close()
                 flash('Informe quem fez a separação.', 'danger')
                 return redirect(url_for('oc_separacao', pid=pid))
+            agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+            feitos = []
             for it in itens:
+                if it['sep_em'] or not f.get(f'ok_{it["id"]}'):
+                    continue  # já separado antes, ou não marcado agora (fica pendente)
                 saida = 0
                 for d in PDVS_SEP:
                     q = _f(f.get(f'sep_{it["id"]}_{d}')) or 0
@@ -610,20 +622,43 @@ def register(app, get_db, cafe_insumos=None):
                         ins = _cafe_ins(it['ref_id'])
                         db.execute('''INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
                                       VALUES (?, 'Central', ?, ?, ?, ?)''',
-                                   (datetime.now().strftime('%Y-%m-%d'), d, ins['nome'],
-                                    round(q * ins['tam_kg'], 4), _obs_cafe(pid, True)))
-                if ped['tipo'] == 'revenda' and it['ref_id'] and saida > 0:
+                                   (agora[:10], d, ins['nome'], round(q * ins['tam_kg'], 4), _obs_cafe(pid, True)))
+                avaria = max(_f(f.get(f'avaria_{it["id"]}')) or 0, 0)
+                consumo = max(_f(f.get(f'consumo_{it["id"]}')) or 0, 0)
+                baixa = avaria + consumo
+                if ped['tipo'] == 'cafe' and baixa > 0 and _cafe_ins(it['ref_id']):
+                    ins = _cafe_ins(it['ref_id'])
+                    db.execute('''INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
+                                  VALUES (?, 'Avaria/consumo', 'Central', ?, ?, ?)''',
+                               (agora[:10], ins['nome'], -round(baixa * ins['tam_kg'], 4), _obs_cafe(pid, True)))
+                if ped['tipo'] == 'revenda' and it['ref_id'] and saida + baixa > 0:
                     db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
-                               (saida, it['ref_id']))
-            db.execute("UPDATE oc_pedidos SET status='separado', separado_por=?, separado_em=? WHERE id=?",
-                       (quem, datetime.now().strftime('%Y-%m-%d %H:%M'), pid))
+                               (saida + baixa, it['ref_id']))
+                db.execute('''UPDATE oc_itens SET sep_em=?, sep_por=?, qtd_avaria=?, qtd_consumo=?, obs_baixa=?
+                              WHERE id=?''', (agora, quem, avaria or None, consumo or None,
+                                              (f.get(f'obsb_{it["id"]}') or '').strip() or None, it['id']))
+                feitos.append(it['nome'])
+            if not feitos:
+                db.close()
+                flash('Marque o ✔ dos produtos que já foram separados.', 'warning')
+                return redirect(url_for('oc_separacao', pid=pid))
+            pend = db.execute('SELECT COUNT(*) FROM oc_itens WHERE pedido_id=? AND sep_em IS NULL', (pid,)).fetchone()[0]
+            if pend == 0:
+                db.execute("UPDATE oc_pedidos SET status='separado', separado_por=?, separado_em=? WHERE id=?",
+                           (quem, agora, pid))
             db.commit(); db.close()
-            flash('Separação confirmada. A saída para os PDVs foi tirada do Estoque Central.', 'success')
+            if pend == 0:
+                flash(f'{len(feitos)} produto(s) separado(s). Nota baixada 100%: tudo separado.', 'success')
+            else:
+                flash(f'{len(feitos)} produto(s) separado(s) e tirado(s) do Estoque Central. '
+                      f'Ainda falta(m) {pend} produto(s) desta nota.', 'warning')
             return redirect(url_for('oc_separacao', pid=pid))
         db.close()
         usados = [d for d in PDVS_SEP if any((it['dist'].get(d) or {}).get('qtd_separada') for it in itens)]
+        n_sep = sum(1 for it in itens if it['sep_em'] or ped['status'] == 'separado')
+        baixas = [it for it in itens if it['qtd_avaria'] or it['qtd_consumo']]
         return render_template('oc_separacao.html', ped=ped, itens=itens, pdvs=PDVS_SEP,
-                               usados=usados, TIPOS=TIPOS)
+                               usados=usados, TIPOS=TIPOS, n_sep=n_sep, baixas=baixas)
 
     # ── Alertas de divergência (comprador) ─────────────────────────────────
     @app.route('/compras-pedidos/divergencias')

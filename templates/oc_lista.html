@@ -74,8 +74,10 @@
       </td>
       <td class="text-center">
         {% if p.status == 'aberto' %}<span class="badge bg-warning text-dark">Aguardando entrega</span>
+        {% elif p.status == 'recebido' and p.tipo != 'insumos' and p.n_sep %}<span class="badge bg-warning text-dark" title="Separação parcial">Separando {{ p.n_sep }}/{{ p.n_itens }} · pendente</span>
+        {% elif p.status == 'recebido' and p.tipo != 'insumos' %}<span class="badge bg-info text-dark">Recebido · a separar</span>
         {% elif p.status == 'recebido' %}<span class="badge bg-info text-dark">Recebido</span>
-        {% else %}<span class="badge bg-secondary">Separado</span>{% endif %}
+        {% else %}<span class="badge bg-success">Baixado 100%</span>{% endif %}
         {% if p.n_div %}<span class="badge bg-danger ms-1" title="Divergências a revisar"><i class="bi bi-exclamation-triangle"></i> {{ p.n_div }}</span>{% endif %}
       </td>
       <td class="text-end text-nowrap">
@@ -83,7 +85,7 @@
         {% if p.status == 'aberto' %}
         <a href="{{ url_for('oc_conferir', pid=p.id) }}" class="btn btn-sm btn-primary">Conferir entrega</a>
         {% elif p.status == 'recebido' and p.tipo != 'insumos' %}
-        <a href="{{ url_for('oc_separacao', pid=p.id) }}" class="btn btn-sm btn-success">Separar por PDV</a>
+        <a href="{{ url_for('oc_separacao', pid=p.id) }}" class="btn btn-sm btn-success">{{ 'Continuar separação' if p.n_sep else 'Separar por PDV' }}</a>
         {% endif %}
         <form method="post" action="{{ url_for('oc_excluir', pid=p.id) }}" class="d-inline"
               onsubmit="return pedirExclusao(this, 'Excluir o pedido #{{ p.id }} ({{ p.fornecedor }})?{% if p.status != 'aberto' %} A entrada no estoque deste pedido será desfeita.{% endif %}')">
