@@ -68,6 +68,10 @@ def init_tables(db):
             recebido_por TEXT, separado_por TEXT, estoque_desfeito INTEGER DEFAULT 0,
             excluido_por TEXT, motivo TEXT, excluido_em TEXT
         );
+        CREATE TABLE IF NOT EXISTS oc_historico (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            pedido_id INTEGER, evento TEXT, por TEXT, motivo TEXT, detalhe TEXT, em TEXT
+        );
         CREATE TABLE IF NOT EXISTS oc_referencia (
             pdv TEXT NOT NULL,
             produto TEXT NOT NULL,
@@ -352,13 +356,15 @@ def register(app, get_db, cafe_insumos=None):
     def oc_ver(pid):
         db = get_db(); init_tables(db)
         ped, itens = _carregar(db, pid)
+        hist = [dict(r) for r in db.execute('SELECT * FROM oc_historico WHERE pedido_id=? ORDER BY id', (pid,)).fetchall()]
         db.close()
         if not ped:
             return redirect(url_for('oc_lista'))
         usados = [d for d in DESTINOS[ped['tipo']] if d != 'Compra' and any(d in it['dist'] for it in itens)]
         tem_div = any(it['a_dividir'] > TOL for it in itens)
+        n_sep = sum(1 for it in itens if it['sep_em'])
         return render_template('oc_ver.html', ped=ped, itens=itens, TIPOS=TIPOS, STATUS=STATUS,
-                               destinos=usados, tem_div=tem_div)
+                               destinos=usados, tem_div=tem_div, n_sep=n_sep, hist=hist)
 
     @app.route('/compras-pedidos/<int:pid>/excluir', methods=['POST'])
     def oc_excluir(pid):
@@ -425,6 +431,66 @@ def register(app, get_db, cafe_insumos=None):
         db.commit(); db.close()
         flash(f'Pedido #{pid} excluído e guardado no histórico de exclusões.' + (' A entrada no estoque foi desfeita.' if desfeito else ''), 'success')
         return redirect(url_for('oc_lista'))
+
+    @app.route('/compras-pedidos/<int:pid>/desfazer-recebimento', methods=['POST'])
+    def oc_desfazer_recebimento(pid):
+        """Quem conferiu se enganou: tira a entrada do estoque e o pedido volta a 'Aguardando entrega'."""
+        db = get_db(); init_tables(db)
+        ped, itens = _carregar(db, pid)
+        if not ped:
+            db.close(); return redirect(url_for('oc_lista'))
+        quem = request.form.get('por', '').strip()
+        motivo = request.form.get('motivo', '').strip()
+        if ped['status'] != 'recebido':
+            db.close()
+            flash('Só dá para desfazer o recebimento de um pedido recebido e ainda não baixado.', 'warning')
+            return redirect(url_for('oc_ver', pid=pid))
+        if any(it['sep_em'] for it in itens):
+            db.close()
+            flash('Já há produtos separados para os PDVs nesta nota; não dá para desfazer o recebimento.', 'danger')
+            return redirect(url_for('oc_ver', pid=pid))
+        if not quem:
+            db.close()
+            flash('Informe quem está desfazendo o recebimento.', 'danger')
+            return redirect(url_for('oc_ver', pid=pid))
+        agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+        if ped['tipo'] == 'insumos':
+            logs = db.execute("""SELECT insumo_id, SUM(estoque_cozinha_depois-estoque_cozinha_antes) AS dc,
+                                        SUM(estoque_central_depois-estoque_central_antes) AS dn
+                                 FROM insumo_ajuste_log WHERE obs LIKE ? GROUP BY insumo_id""",
+                              (f'Pedido de compra #{pid} (%',)).fetchall()
+            for lg in logs:
+                ins = db.execute('SELECT estoque_atual, estoque_central FROM insumos WHERE id=?',
+                                 (lg['insumo_id'],)).fetchone()
+                if not ins or (abs(lg['dc'] or 0) < TOL and abs(lg['dn'] or 0) < TOL):
+                    continue
+                c0, n0 = ins['estoque_atual'] or 0, ins['estoque_central'] or 0
+                c1, n1 = round(c0 - (lg['dc'] or 0), 4), round(n0 - (lg['dn'] or 0), 4)
+                db.execute('UPDATE insumos SET estoque_atual=?, estoque_central=? WHERE id=?', (c1, n1, lg['insumo_id']))
+                # mesmo prefixo do log da entrada: a soma dos logs do pedido volta a zero
+                db.execute("""INSERT INTO insumo_ajuste_log (insumo_id, data, estoque_cozinha_antes, estoque_central_antes,
+                              estoque_cozinha_depois, estoque_central_depois, obs) VALUES (?,?,?,?,?,?,?)""",
+                           (lg['insumo_id'], agora[:10], c0, n0, c1, n1, f'Pedido de compra #{pid} (recebimento desfeito)'))
+        elif ped['tipo'] == 'cafe':
+            db.execute('DELETE FROM cafe_estoque_entradas WHERE obs=?', (_obs_cafe(pid),))
+        else:
+            for it in itens:
+                if it['ref_id'] and (it['qtd_recebida'] or 0) > TOL:
+                    db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
+                               (it['qtd_recebida'], it['ref_id']))
+        detalhe = json.dumps({'recebido_por': ped['recebido_por'], 'recebido_em': ped['recebido_em'], 'nf': ped['nf_numero'],
+                              'itens': [{'nome': it['nome'], 'recebida': it['qtd_recebida'], 'preco_nf': it['preco_nf']}
+                                        for it in itens]}, ensure_ascii=False)
+        db.execute('INSERT INTO oc_historico (pedido_id, evento, por, motivo, detalhe, em) VALUES (?,?,?,?,?,?)',
+                   (pid, 'Recebimento desfeito', quem, motivo or None, detalhe, agora))
+        db.execute('''UPDATE oc_itens SET qtd_recebida=NULL, preco_nf=NULL, obs_conf=NULL, destino_entrada=NULL,
+                      revisado=0, revisado_em=NULL, obs_revisao=NULL WHERE pedido_id=?''', (pid,))
+        db.execute('UPDATE oc_distrib SET qtd_separada=NULL WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
+        db.execute('''UPDATE oc_pedidos SET status='aberto', nf_numero=NULL, recebido_por=NULL, recebido_em=NULL,
+                      obs_recebimento=NULL WHERE id=?''', (pid,))
+        db.commit(); db.close()
+        flash(f'Recebimento do pedido #{pid} desfeito: a entrada saiu do estoque e o pedido voltou para "Aguardando entrega".', 'success')
+        return redirect(url_for('oc_ver', pid=pid))
 
     @app.route('/compras-pedidos/referencia', methods=['GET', 'POST'])
     def oc_referencia():

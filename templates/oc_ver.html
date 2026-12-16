@@ -15,6 +15,12 @@
     {% elif ped.tipo != 'insumos' %}
       <a href="{{ url_for('oc_separacao', pid=ped.id) }}" class="btn btn-success"><i class="bi bi-boxes me-1"></i>{{ 'Ver separação' if ped.status == 'separado' else 'Separar por PDV' }}</a>
     {% endif %}
+    {% if ped.status == 'recebido' and not n_sep %}
+    <form method="post" action="{{ url_for('oc_desfazer_recebimento', pid=ped.id) }}" onsubmit="return pedirDesfazer(this)">
+      <input type="hidden" name="por"><input type="hidden" name="motivo">
+      <button class="btn btn-outline-warning"><i class="bi bi-arrow-counterclockwise me-1"></i>Desfazer recebimento</button>
+    </form>
+    {% endif %}
     <form method="post" action="{{ url_for('oc_excluir', pid=ped.id) }}"
           onsubmit="return pedirExclusao(this, 'Excluir o pedido #{{ ped.id }}?{% if ped.status != 'aberto' %} A entrada no estoque deste pedido será desfeita.{% endif %}')">
       <input type="hidden" name="excluido_por"><input type="hidden" name="motivo">
@@ -33,6 +39,9 @@
 <p class="small mb-2"><i class="bi bi-person-check me-1"></i>Conferido por <strong>{{ ped.recebido_por }}</strong> em {{ ped.recebido_em[8:10] }}/{{ ped.recebido_em[5:7] }} {{ ped.recebido_em[11:16] }}
   {% if ped.nf_numero %} · NF {{ ped.nf_numero }}{% endif %}{% if ped.obs_recebimento %} · {{ ped.obs_recebimento }}{% endif %}</p>
 {% endif %}
+{% for h in hist %}
+<p class="small mb-2 text-warning-emphasis"><i class="bi bi-arrow-counterclockwise me-1"></i>{{ h.evento }} por <strong>{{ h.por }}</strong> em {{ h.em[8:10] }}/{{ h.em[5:7] }} {{ h.em[11:16] }}{% if h.motivo %} · {{ h.motivo }}{% endif %}</p>
+{% endfor %}
 {% if ped.separado_em %}
 <p class="small mb-2"><i class="bi bi-truck me-1"></i>Separado por <strong>{{ ped.separado_por }}</strong> em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}</p>
 {% endif %}
@@ -76,6 +85,14 @@
 </div></div></div>
 {% if rec %}<p class="small text-muted mt-2">Linhas vermelhas = chegou diferente do pedido (aparecem nos alertas do comprador até serem revisadas).</p>{% endif %}
 <script>
+function pedirDesfazer(f) {
+  if (!confirm('Desfazer o recebimento do pedido #{{ ped.id }}?\n\nA entrada sai do estoque e o pedido volta para "Aguardando entrega", para ser conferido de novo quando chegar.')) return false;
+  const quem = (prompt('Quem está desfazendo o recebimento?') || '').trim();
+  if (!quem) { alert('Informe o nome de quem está desfazendo.'); return false; }
+  f.por.value = quem;
+  f.motivo.value = (prompt('Motivo (ex.: marquei como recebido por engano):') || '').trim();
+  return true;
+}
 function pedirExclusao(f, msg) {
   if (!confirm(msg)) return false;
   const quem = (prompt('Quem está excluindo?') || '').trim();
