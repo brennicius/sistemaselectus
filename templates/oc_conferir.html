@@ -15,7 +15,7 @@
 #tconf tr.ok td{background:#e6f4ea}
 #tconf .tick{width:1.4em;height:1.4em;cursor:pointer}
 </style>
-<form method="post" id="frmconf">
+<form method="post" id="frmconf" enctype="multipart/form-data">
 <div class="card shadow-sm mb-3"><div class="card-body">
   <div class="row g-3">
     <div class="col-md-4">
@@ -29,6 +29,10 @@
     <div class="col-md-5">
       <label class="form-label fw-semibold" for="obs_recebimento">Observação da entrega</label>
       <input type="text" id="obs_recebimento" name="obs_recebimento" class="form-control" placeholder="ex: caixa amassada, chegou às 14h">
+    </div>
+    <div class="col-md-5">
+      <label class="form-label fw-semibold" for="arquivo">Arquivo da nota (PDF, foto ou XML)</label>
+      <input type="file" id="arquivo" name="arquivo" multiple accept=".pdf,.jpg,.jpeg,.png,.webp,.xml" class="form-control">
     </div>
   </div>
 </div></div>

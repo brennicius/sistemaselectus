@@ -36,6 +36,19 @@
   <input id="nf_numero" name="nf_numero" class="form-control form-control-sm" style="max-width:180px" value="{{ ped.nf_numero or '' }}" placeholder="ex.: 123456">
   <button class="btn btn-sm btn-outline-primary">Salvar NF</button>
 </form>
+<form method="post" action="{{ url_for('oc_nf_enviar', pid=ped.id) }}" enctype="multipart/form-data" class="d-flex align-items-center gap-2 mb-2 flex-wrap d-print-none">
+  <label for="arquivo" class="fw-semibold small mb-0"><i class="bi bi-paperclip me-1"></i>Arquivo da nota</label>
+  <input id="arquivo" type="file" name="arquivo" multiple required accept=".pdf,.jpg,.jpeg,.png,.webp,.xml" class="form-control form-control-sm" style="max-width:340px">
+  <button class="btn btn-sm btn-outline-primary"><i class="bi bi-upload me-1"></i>Enviar</button>
+</form>
+{% for a in arquivos %}
+<div class="d-flex align-items-center gap-2 mb-1 small">
+  <a href="{{ url_for('oc_nf_arquivo', pid=ped.id, nome=a) }}" target="_blank"><i class="bi bi-file-earmark-arrow-down me-1"></i>{{ a }}</a>
+  <form method="post" action="{{ url_for('oc_nf_arquivo', pid=ped.id, nome=a) }}" onsubmit="return confirm('Remover este arquivo?')" class="d-print-none">
+    <button class="btn btn-sm btn-link text-danger p-0" title="Remover arquivo"><i class="bi bi-x-lg"></i></button>
+  </form>
+</div>
+{% endfor %}
 {% if ped.obs %}<p class="text-muted"><i class="bi bi-chat-left-text me-1"></i>{{ ped.obs }}</p>{% endif %}
 {% if ped.recebido_em %}
 <p class="small mb-2"><i class="bi bi-person-check me-1"></i>Conferido por <strong>{{ ped.recebido_por }}</strong> em {{ ped.recebido_em[8:10] }}/{{ ped.recebido_em[5:7] }} {{ ped.recebido_em[11:16] }}

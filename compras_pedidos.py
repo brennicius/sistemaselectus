@@ -3,7 +3,8 @@ estoque, alertas de divergência para o comprador e separação por PDV."""
 import os
 import json
 from datetime import datetime
-from flask import render_template, request, redirect, url_for, flash, jsonify
+from flask import render_template, request, redirect, url_for, flash, jsonify, send_from_directory, abort
+from werkzeug.utils import secure_filename
 
 TIPOS = {'insumos': 'Insumos (cozinha)', 'revenda': 'Revenda (PDVs)', 'cafe': 'Café (máquinas)'}
 CAFE_INS = []  # preenchido no register com CAFE_FICHA_INSUMOS do app
@@ -433,6 +434,49 @@ def _salvar_itens(db, pid, tipo, form):
     return n
 
 
+# Arquivos das notas fiscais ficam numa pasta ao lado do banco (no Volume, quando houver); nunca no git.
+NF_EXT = {'.pdf', '.jpg', '.jpeg', '.png', '.webp', '.xml'}
+NF_MAX = 10 * 1024 * 1024
+
+
+def _nf_pasta(db, ped):
+    base = os.path.dirname(os.path.abspath(db.execute('PRAGMA database_list').fetchone()[2]))
+    # o carimbo de criação evita que um pedido novo herde arquivos de um excluído com o mesmo número
+    carimbo = ''.join(c for c in str(ped['criado_em'] or '') if c.isdigit())
+    return os.path.join(base, 'nf_arquivos', f'{ped["id"]}_{carimbo}')
+
+
+def _nf_listar(db, ped):
+    pasta = _nf_pasta(db, ped)
+    return sorted(os.listdir(pasta)) if os.path.isdir(pasta) else []
+
+
+def _nf_salvar(db, ped, arquivos):
+    ok, erros = 0, []
+    pasta = _nf_pasta(db, ped)
+    for a in arquivos:
+        if not a or not a.filename:
+            continue
+        nome, ext = os.path.splitext(secure_filename(a.filename))
+        ext = ext.lower() or os.path.splitext(a.filename)[1].lower()
+        dados = a.read(NF_MAX + 1)
+        if ext not in NF_EXT:
+            erros.append(f'{a.filename}: use PDF, foto (JPG/PNG) ou XML')
+        elif len(dados) > NF_MAX:
+            erros.append(f'{a.filename}: maior que 10 MB')
+        else:
+            os.makedirs(pasta, exist_ok=True)
+            nome = nome[:80] or 'nota'
+            destino, n = f'{nome}{ext}', 1
+            while os.path.exists(os.path.join(pasta, destino)):
+                n += 1
+                destino = f'{nome}_{n}{ext}'
+            with open(os.path.join(pasta, destino), 'wb') as saida:
+                saida.write(dados)
+            ok += 1
+    return ok, erros
+
+
 def register(app, get_db, cafe_insumos=None):
     CAFE_INS[:] = cafe_insumos or []
 
@@ -560,6 +604,7 @@ def register(app, get_db, cafe_insumos=None):
         packs = _packs(db, ped['tipo']) if ped else {}
         for it in itens:
             it['pack'] = packs.get(it['ref_id'])
+        arquivos = _nf_listar(db, ped) if ped else []
         db.close()
         if not ped:
             return redirect(url_for('oc_lista'))
@@ -567,7 +612,7 @@ def register(app, get_db, cafe_insumos=None):
         tem_div = any(it['a_dividir'] > TOL for it in itens)
         n_sep = sum(1 for it in itens if it['sep_em'])
         return render_template('oc_ver.html', ped=ped, itens=itens, TIPOS=TIPOS, STATUS=STATUS,
-                               destinos=usados, tem_div=tem_div, n_sep=n_sep, hist=hist)
+                               destinos=usados, tem_div=tem_div, n_sep=n_sep, hist=hist, arquivos=arquivos)
 
     @app.route('/compras-pedidos/<int:pid>/excluir', methods=['POST'])
     def oc_excluir(pid):
@@ -645,6 +690,38 @@ def register(app, get_db, cafe_insumos=None):
         db.commit(); db.close()
         flash(f'Pedido #{pid} excluído e guardado no histórico de exclusões.' + (' A entrada no estoque foi desfeita.' if desfeito else ''), 'success')
         return redirect(url_for('oc_lista'))
+
+    @app.route('/compras-pedidos/<int:pid>/nf/arquivo', methods=['POST'])
+    def oc_nf_enviar(pid):
+        db = get_db(); init_tables(db)
+        ped, _ = _carregar(db, pid)
+        if not ped:
+            db.close()
+            return redirect(url_for('oc_lista'))
+        ok, erros = _nf_salvar(db, ped, request.files.getlist('arquivo'))
+        db.close()
+        if ok:
+            flash(f'{ok} arquivo(s) da nota anexado(s).', 'success')
+        for e in erros:
+            flash(e, 'danger')
+        if not ok and not erros:
+            flash('Escolha o arquivo da nota antes de enviar.', 'warning')
+        return redirect(url_for('oc_ver', pid=pid))
+
+    @app.route('/compras-pedidos/<int:pid>/nf/arquivo/<nome>', methods=['GET', 'POST'])
+    def oc_nf_arquivo(pid, nome):
+        db = get_db(); init_tables(db)
+        ped, _ = _carregar(db, pid)
+        pasta = _nf_pasta(db, ped) if ped else None
+        achou = ped and nome in _nf_listar(db, ped)
+        db.close()
+        if not achou:
+            abort(404)
+        if request.method == 'POST':    # remover
+            os.remove(os.path.join(pasta, nome))
+            flash(f'Arquivo {nome} removido.', 'success')
+            return redirect(url_for('oc_ver', pid=pid))
+        return send_from_directory(pasta, nome, as_attachment=nome.lower().endswith('.xml'))
 
     @app.route('/compras-pedidos/<int:pid>/nf', methods=['POST'])
     def oc_salvar_nf(pid):
@@ -811,6 +888,9 @@ def register(app, get_db, cafe_insumos=None):
             if ped['tipo'] == 'revenda':
                 _salvar_packs(db, itens, f)
             _precos_do_pedido(db, pid, 'nota fiscal', 'preco_nf')
+            _, erros_nf = _nf_salvar(db, ped, request.files.getlist('arquivo'))
+            for e in erros_nf:
+                flash(e + ' (anexe de novo na tela do pedido)', 'warning')
             novo = _separar_restante(db, ped, itens, chegou, quem, agora) if parcial else None
             if novo:
                 flash(f'O que não veio ficou no pedido #{novo}, aguardando a outra nota.', 'info')
