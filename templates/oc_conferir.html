@@ -81,10 +81,12 @@
 </table>
 </div></div></div>
 
-<div class="d-flex gap-2 mt-3">
-  <button class="btn btn-primary"><i class="bi bi-box-arrow-in-down me-1"></i>Confirmar entrada no estoque</button>
+<div class="d-flex gap-2 mt-3 flex-wrap">
+  <button class="btn btn-primary" name="modo" value="tudo"><i class="bi bi-box-arrow-in-down me-1"></i>Confirmar entrada no estoque</button>
+  <button class="btn btn-outline-primary" name="modo" value="parcial" title="Use quando o fornecedor dividir o pedido em mais de uma nota"><i class="bi bi-signpost-split me-1"></i>Receber esta nota e deixar o restante pendente</button>
   <a href="{{ url_for('oc_ver', pid=ped.id) }}" class="btn btn-outline-secondary">Cancelar</a>
 </div>
+<p class="small text-muted mt-2 mb-0">Pedido dividido em duas notas? Coloque em "Chegou" só o que veio nesta nota (0 no que não veio) e use o segundo botão: o restante vira um novo pedido aguardando entrega, sem contar como divergência.</p>
 </form>
 <script>
 const num = s => { s = (s || '').toString().trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? null : v; };
@@ -132,7 +134,9 @@ document.querySelectorAll('td.ent').forEach(td => {
 });
 document.getElementById('frmconf').addEventListener('submit', e => {
   const erros = [];
-  const falta = [...document.querySelectorAll('#tconf .tick')].filter(c => !c.checked)
+  const parcial = e.submitter && e.submitter.value === 'parcial';
+  const veio = tr => num(tr.querySelector('[name^="rec_"]').value) || 0;
+  const falta = [...document.querySelectorAll('#tconf .tick')].filter(c => !c.checked && !(parcial && veio(c.closest('tr')) <= 0))
     .map(c => c.closest('tr').querySelector('td').textContent.trim());
   if (falta.length) { e.preventDefault(); alert('Marque o ✔ de cada produto conferido. Faltam ' + falta.length + ':\n\n' + falta.join('\n')); return; }
   document.querySelectorAll('td.ent').forEach(td => {
@@ -145,7 +149,16 @@ document.getElementById('frmconf').addEventListener('submit', e => {
     }
   });
   if (erros.length) { e.preventDefault(); alert('Antes de confirmar:\n\n' + erros.join('\n')); return; }
-  if (!confirm('Confirmar a entrada deste pedido no estoque?')) e.preventDefault();
+  let pergunta = 'Confirmar a entrada deste pedido no estoque?';
+  if (parcial) {
+    const resto = [...document.querySelectorAll('#tconf tbody tr')].map(tr => {
+      const q = (+tr.querySelector('[name^="rec_"]').dataset.ref) - veio(tr);
+      return q > 0.005 ? tr.querySelector('td').textContent.trim() + ': ' + fmt(q) : null; }).filter(Boolean);
+    pergunta = resto.length
+      ? 'Dar entrada só no que chegou e deixar pendente, em um novo pedido:\n\n' + resto.join('\n') + '\n\nConfirmar?'
+      : 'Chegou tudo, não há restante. Confirmar a entrada?';
+  }
+  if (!confirm(pergunta)) e.preventDefault();
 });
 </script>
 {% endblock %}

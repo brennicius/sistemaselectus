@@ -46,6 +46,7 @@
     <label class="form-check-label small" for="so_qtd">Mostrar só o que tem quantidade</label>
   </div>
   <span class="small text-muted" id="filtro_info"></span>
+  <button type="button" class="btn btn-sm btn-outline-primary" onclick="adicionar()"><i class="bi bi-plus-lg me-1"></i>Adicionar produto</button>
 </div>
 <div class="card shadow-sm" {% if tipo == 'insumos' %}style="max-width:1100px"{% endif %}><div class="card-body p-0"><div class="table-responsive tab-rolagem">
 <table class="table table-sm align-middle mb-0" id="tab">
@@ -71,7 +72,7 @@
   <tfoot>
     <tr class="table-light fw-bold">
       <td colspan="{{ 4 if tipo == 'insumos' else 3 + destinos|length + 1 }}">
-        <button type="button" class="btn btn-sm btn-outline-primary" onclick="addLinha()"><i class="bi bi-plus-lg me-1"></i>Adicionar produto</button>
+        <button type="button" class="btn btn-sm btn-outline-primary" onclick="adicionar()"><i class="bi bi-plus-lg me-1"></i>Adicionar produto</button>
       </td>
       <td class="text-end {{ 'd-none' if tipo == 'insumos' }}" id="tot_qtd">0</td>
       <td class="text-end" id="tot_val">R$ 0,00</td>
@@ -326,6 +327,15 @@ function packLinha(tr, q) {
   el.classList.toggle('text-danger', q > 0 && q % p.pack !== 0);
 }
 
+function adicionar() {
+  addLinha();
+  const tr = document.querySelector('#linhas tr:last-child');
+  tr.dataset.nova = '1';
+  tr.querySelector('.nome').focus();
+  tr.scrollIntoView({block: 'center'});
+  return tr;
+}
+
 function calc() {
   let tq = 0, tv = 0;
   document.querySelectorAll('#linhas tr').forEach(tr => {
@@ -352,7 +362,7 @@ function filtrar() {
     const nome = tr.querySelector('.nome').value;
     const tem = [...tr.querySelectorAll('.q')].some(i => num(i.value) > 0);
     const vazia = !nome.trim();
-    const ok = (!q || norm(nome).includes(q) || (vazia && !soQtd.checked)) && (!soQtd.checked || tem);
+    const ok = !!tr.dataset.nova || (!q || norm(nome).includes(q) || (vazia && !soQtd.checked)) && (!soQtd.checked || tem);
     tr.classList.toggle('d-none', !ok);
     if (!vazia) { tot++; if (ok) vis++; }
   });
@@ -371,7 +381,8 @@ filtro.addEventListener('keydown', e => {
   // não está na lista: abre uma linha nova com o texto e a busca do cadastro
   const txt = filtro.value.trim();
   let tr = [...document.querySelectorAll('#linhas tr')].find(t => !t.querySelector('.nome').value.trim());
-  if (!tr) { addLinha(); tr = document.querySelector('#linhas tr:last-child'); }
+  if (!tr) tr = adicionar();
+  tr.dataset.nova = '1';
   filtro.value = ''; filtrar();
   const n = tr.querySelector('.nome'); n.value = txt; n.focus(); n.dispatchEvent(new Event('input'));
 });

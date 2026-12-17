@@ -129,6 +129,63 @@ def _salvar_packs(db, itens, form):
             db.execute('DELETE FROM oc_pack WHERE ref_id=?', (it['ref_id'],))
 
 
+def _dividir(total, partes):
+    """Reparte `total` na proporção de `partes` (dict destino -> quantidade), em números inteiros quando possível."""
+    base = sum(partes.values())
+    if base <= 0:
+        return {k: 0 for k in partes}
+    if total >= base:
+        return dict(partes)
+    ex = {k: v * total / base for k, v in partes.items()}
+    if any(abs(v - round(v)) > TOL for v in list(partes.values()) + [total]):
+        return ex
+    got = {k: int(v + 1e-9) for k, v in ex.items()}
+    for k in sorted(ex, key=lambda k: ex[k] - got[k], reverse=True)[:int(round(total)) - sum(got.values())]:
+        got[k] += 1
+    return got
+
+
+def _separar_restante(db, ped, itens, chegou, quem, agora):
+    """2ª nota: o que não veio vai para um novo pedido "aguardando entrega"; este fica só com o que chegou.
+    Devolve o número do novo pedido (ou None se não sobrou nada)."""
+    falta = [it for it in itens if (it['qtd_pedida'] or 0) - chegou[it['id']] > TOL]
+    if not falta:
+        return None
+    pid = ped['id']
+    obs = f'Restante do pedido #{pid} (outra nota)' + (f' · {ped["obs"]}' if ped['obs'] else '')
+    novo = db.execute("""INSERT INTO oc_pedidos (tipo, fornecedor, data_pedido, data_prevista, obs)
+                         VALUES (?,?,?,?,?)""",
+                      (ped['tipo'], ped['fornecedor'], ped['data_pedido'], ped['data_prevista'], obs)).lastrowid
+    for it in falta:
+        veio = chegou[it['id']]
+        resto = round(it['qtd_pedida'] - veio, 4)
+        iid = db.execute("""INSERT INTO oc_itens (pedido_id, ref_id, nome, unidade, qtd_pedida, preco_unit)
+                            VALUES (?,?,?,?,?,?)""",
+                         (novo, it['ref_id'], it['nome'], it['unidade'], resto, it['preco_unit'])).lastrowid
+        partes = {d: x['qtd_pedida'] or 0 for d, x in it['dist'].items()}
+        if it['a_dividir'] > TOL:
+            partes[None] = it['a_dividir']
+        fica = _dividir(veio, partes)
+        for d, q in partes.items():
+            if d is None:
+                continue
+            if q - fica[d] > TOL:
+                db.execute('INSERT INTO oc_distrib (item_id, destino, qtd_pedida) VALUES (?,?,?)', (iid, d, q - fica[d]))
+            if fica[d] > TOL:
+                db.execute('UPDATE oc_distrib SET qtd_pedida=? WHERE item_id=? AND destino=?', (fica[d], it['id'], d))
+            else:
+                db.execute('DELETE FROM oc_distrib WHERE item_id=? AND destino=?', (it['id'], d))
+        if veio > TOL:
+            db.execute('UPDATE oc_itens SET qtd_pedida=? WHERE id=?', (veio, it['id']))
+        else:
+            db.execute('DELETE FROM oc_itens WHERE id=?', (it['id'],))
+    for p, ev in ((pid, f'Recebimento parcial: o restante foi para o pedido #{novo}'),
+                  (novo, f'Criado com o restante do pedido #{pid}')):
+        db.execute('INSERT INTO oc_historico (pedido_id, evento, por, motivo, detalhe, em) VALUES (?,?,?,?,?,?)',
+                   (p, ev, quem, None, None, agora))
+    return novo
+
+
 def init_tables(db):
     db.executescript('''
         CREATE TABLE IF NOT EXISTS oc_pedidos (
@@ -729,7 +786,16 @@ def register(app, get_db, cafe_insumos=None):
                     db.close()
                     flash('Escolha para onde vai a entrada de: ' + '; '.join(faltam), 'danger')
                     return redirect(url_for('oc_conferir', pid=pid))
+            parcial = f.get('modo') == 'parcial'
+            if parcial:
+                chegou = {it['id']: _f(f.get(f'rec_{it["id"]}')) or 0 for it in itens}
+                if not any(v > TOL for v in chegou.values()):
+                    db.close()
+                    flash('Nada foi marcado como chegado: informe o que veio nesta nota.', 'danger')
+                    return redirect(url_for('oc_conferir', pid=pid))
             for it in itens:
+                if parcial and chegou[it['id']] <= TOL:
+                    continue    # fica inteiro para a próxima nota
                 q = _f(f.get(f'rec_{it["id"]}'))
                 p = _f(f.get(f'preco_{it["id"]}'))
                 q = 0 if q is None else q
@@ -745,6 +811,9 @@ def register(app, get_db, cafe_insumos=None):
             if ped['tipo'] == 'revenda':
                 _salvar_packs(db, itens, f)
             _precos_do_pedido(db, pid, 'nota fiscal', 'preco_nf')
+            novo = _separar_restante(db, ped, itens, chegou, quem, agora) if parcial else None
+            if novo:
+                flash(f'O que não veio ficou no pedido #{novo}, aguardando a outra nota.', 'info')
             db.execute('''UPDATE oc_pedidos SET status='recebido', recebido_por=?, recebido_em=?,
                           nf_numero=?, obs_recebimento=? WHERE id=?''',
                        (quem, agora, f.get('nf_numero', '').strip() or None,
