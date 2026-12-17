@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Histórico de preços{% endblock %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="bi bi-graph-up-arrow me-2"></i>Histórico de preços</h1>
+  <p class="mb-0">Toda alteração de preço feita pelos pedidos de compra. O último preço é o que vale no cadastro.</p>
+</div>
+<div class="d-flex gap-2 mb-2 flex-wrap" style="max-width:1100px">
+  <input type="search" id="filtro" class="form-control" style="max-width:420px" placeholder="Buscar produto ou fornecedor…" aria-label="Buscar">
+  <a href="{{ url_for('oc_lista') }}" class="btn btn-outline-secondary">Voltar aos pedidos</a>
+</div>
+<div class="card shadow-sm" style="max-width:1100px"><div class="table-responsive">
+<table class="table table-sm table-hover align-middle mb-0">
+  <thead class="table-dark"><tr><th>Data</th><th>Produto</th><th>Fornecedor</th><th class="text-end">Era</th>
+    <th class="text-end">Passou a</th><th class="text-end">Variação</th><th>Origem</th></tr></thead>
+  <tbody>
+  {% for r in rows %}
+    <tr>
+      <td class="text-nowrap">{{ r.em[8:10] }}/{{ r.em[5:7] }}/{{ r.em[:4] }}</td>
+      <td>{{ r.nome }} <span class="text-muted small">/{{ r.unidade }}</span></td>
+      <td>{{ r.fornecedor or '' }}</td>
+      <td class="text-end">{{ ('R$ %.2f'|format(r.preco_anterior)).replace('.', ',') if r.preco_anterior else '—' }}</td>
+      <td class="text-end fw-semibold">{{ ('R$ %.2f'|format(r.preco_novo)).replace('.', ',') }}</td>
+      <td class="text-end text-nowrap">
+        {% if r.preco_anterior %}{% set pc = (r.preco_novo / r.preco_anterior - 1) * 100 %}
+        <span class="fw-bold {{ 'text-danger' if pc > 0 else 'text-success' }}">{{ '▲' if pc > 0 else '▼' }} {{ ('%.1f'|format(pc|abs)).replace('.', ',') }}%</span>
+        {% else %}<span class="text-muted">primeiro preço</span>{% endif %}
+      </td>
+      <td class="small">{% if r.pedido_id %}<a href="{{ url_for('oc_ver', pid=r.pedido_id) }}">Pedido #{{ r.pedido_id }}</a> · {% endif %}{{ r.origem }}</td>
+    </tr>
+  {% else %}
+    <tr><td colspan="7" class="text-muted text-center py-4">Nenhuma alteração de preço ainda.</td></tr>
+  {% endfor %}
+  </tbody>
+</table>
+</div></div>
+<script>
+const nrm = t => t.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+document.getElementById('filtro').addEventListener('input', e => {
+  const q = nrm(e.target.value.trim());
+  document.querySelectorAll('tbody tr').forEach(tr => tr.classList.toggle('d-none', !!q && !nrm(tr.textContent).includes(q)));
+});
+</script>
+{% endblock %}

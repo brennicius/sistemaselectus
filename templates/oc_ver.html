@@ -66,7 +66,9 @@
       {% for d in destinos %}<td class="text-center">{{ ('%g'|format(it.dist[d].qtd_pedida)).replace('.', ',') if d in it.dist else '' }}</td>{% endfor %}
       {% if tem_div %}<td class="text-center">{{ ('%g'|format(it.a_dividir)).replace('.', ',') if it.a_dividir > 0.005 else '' }}</td>{% endif %}
       <td class="text-end">{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }}</td>
-      <td class="text-end">{{ it.preco_unit|brl if it.preco_unit is not none else '—' }}</td>
+      <td class="text-end">{{ it.preco_unit|brl if it.preco_unit is not none else '—' }}
+        {% if it.mud %}{% set pc = (it.mud.preco_novo / it.mud.preco_anterior - 1) * 100 %}
+        <div class="small text-nowrap {{ 'text-danger' if pc > 0 else 'text-success' }}" title="Antes: {{ it.mud.preco_anterior|brl }}">{{ '▲ subiu' if pc > 0 else '▼ desceu' }} {{ ('%.1f'|format(pc|abs)).replace('.', ',') }}%</div>{% endif %}</td>
       <td class="text-end">{{ it.total_pedido|brl }}</td>
       {% if rec %}
       <td class="text-end {{ 'text-danger fw-bold' if it.div_qtd }}">{{ ('%g'|format(it.qtd_recebida or 0)).replace('.', ',') }}</td>

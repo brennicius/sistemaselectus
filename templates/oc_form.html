@@ -106,6 +106,8 @@
 .ac-novo{color:#198754;font-weight:600}
 .ref-hint{font-size:.85rem;line-height:1.2;text-align:center;white-space:nowrap;margin-top:4px;display:flex;justify-content:center;gap:4px}
 .ref-hint:empty{display:none}
+.preco-info{font-size:.75rem;text-align:right;white-space:nowrap;margin-top:2px}
+.preco-info:empty{display:none}
 input.fora-plan{background:#e9ecef;border-color:#ced4da}
 input.fora-plan:focus{background:#fff}
 .ref-hint b,.ref-hint i{font-weight:700;font-style:normal;padding:1px 6px;border-radius:4px}
@@ -261,15 +263,18 @@ function addLinha(it) {
     el.title = `Planograma: ${f(r[0])} · Venda estimada da semana: ${f(r[1])}`;
   });
   if (it && it.ref_id) mostraRef(PRODS.find(x => String(x.id) === String(it.ref_id)));
+  const info = document.createElement('div'); info.className = 'preco-info';
+  tr.querySelector('.preco').after(info);
   document.getElementById('linhas').appendChild(tr);
   const nome = tr.querySelector('.nome');
   const aplicar = p => {
+    const trocou = !!p && tr.querySelector('.ref').value !== String(p.id);
     tr.querySelector('.ref').value = p ? p.id : '';
     mostraRef(p);
     if (p) {
       nome.value = p.nome;
       tr.querySelector('.unid').value = p.unidade || '';
-      if (!tr.querySelector('.preco').value && p.preco) tr.querySelector('.preco').value = String(p.preco).replace('.', ',');
+      if ((trocou || !tr.querySelector('.preco').value) && p.preco) tr.querySelector('.preco').value = String(p.preco).replace('.', ',');
       if (!fornInp.value && p.fornecedor) fornInp.value = p.fornecedor;
     }
     calc();
@@ -296,6 +301,22 @@ function addLinha(it) {
   calc();
 }
 
+// Sinaliza o preço: digitado x último registrado; sem mudança na digitação, mostra a última alteração
+const seta = (de, para) => {
+  const pc = Math.abs((para / de - 1) * 100).toFixed(1).replace('.', ',');
+  return para > de ? `<span class="text-danger fw-bold">▲ subiu ${pc}%</span>` : `<span class="text-success fw-bold">▼ desceu ${pc}%</span>`;
+};
+const dia = t => t ? t.slice(8, 10) + '/' + t.slice(5, 7) : '';
+function sinalPreco(tr) {
+  const el = tr.querySelector('.preco-info'); if (!el) return;
+  const p = PRODS.find(x => String(x.id) === tr.querySelector('.ref').value), v = num(tr.querySelector('.preco').value);
+  if (!p || !p.preco) { el.innerHTML = ''; return; }
+  if (v && Math.abs(v - p.preco) >= 0.005) el.innerHTML = `${seta(p.preco, v)} <span class="text-muted">(era ${brl(p.preco)})</span>`;
+  else if (p.mud && p.mud[0]) el.innerHTML = `${seta(p.mud[0], p.mud[1])} <span class="text-muted">em ${dia(p.mud[2])}</span>`;
+  else el.innerHTML = '';
+  el.title = p.mud && p.mud[0] ? `Última alteração em ${dia(p.mud[2])}: de ${brl(p.mud[0])} para ${brl(p.mud[1])}` : '';
+}
+
 function calc() {
   let tq = 0, tv = 0;
   document.querySelectorAll('#linhas tr').forEach(tr => {
@@ -303,6 +324,7 @@ function calc() {
     const v = q * num(tr.querySelector('.preco').value);
     tr.querySelector('.qt').textContent = q.toLocaleString('pt-BR');
     tr.querySelector('.vt').textContent = brl(v);
+    sinalPreco(tr);
     tq += q; tv += v;
   });
   document.getElementById('tot_qtd').textContent = tq.toLocaleString('pt-BR');

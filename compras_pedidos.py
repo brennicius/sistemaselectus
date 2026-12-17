@@ -28,6 +28,71 @@ def _f(v):
         return None
 
 
+def _agora():
+    return datetime.now().strftime('%Y-%m-%d %H:%M')
+
+
+def _preco_cadastro(db, tipo, ref_id):
+    """(preço, unidade) registrados hoje no cadastro do produto."""
+    if tipo == 'revenda':
+        r = db.execute('SELECT preco, unidade FROM estoque_revenda WHERE id=?', (ref_id,)).fetchone()
+    elif tipo == 'insumos':
+        r = db.execute('SELECT preco_compra, unidade_compra FROM insumos WHERE id=?', (ref_id,)).fetchone()
+    else:
+        ins = _cafe_ins(ref_id)
+        if not ins:
+            return None, None
+        u = db.execute("SELECT preco_novo FROM oc_precos WHERE tipo='cafe' AND ref_id=? ORDER BY id DESC LIMIT 1",
+                       (ref_id,)).fetchone()
+        return (u[0] if u else round(ins['rs_cx'] / (ins['pct_cx'] or 1), 2)), 'pct'
+    return (r[0], r[1]) if r else (None, None)
+
+
+def _registrar_preco(db, tipo, ref_id, nome, unidade, preco, fornecedor, pedido_id, origem, em=None):
+    """O último preço digitado passa a ser o do cadastro; toda mudança fica em oc_precos.
+    Unidade diferente da do cadastro (ex.: caixa x unidade) não mexe no preço. Devolve False nesse caso."""
+    if not ref_id or not preco or preco <= 0:
+        return True
+    atual, unid_cad = _preco_cadastro(db, tipo, ref_id)
+    if unid_cad and unidade and unidade.strip().lower() != unid_cad.strip().lower():
+        return False
+    if atual is not None and abs(atual - preco) < 0.005:
+        return True
+    if tipo == 'revenda':
+        db.execute("UPDATE estoque_revenda SET preco=? WHERE nome=(SELECT nome FROM estoque_revenda WHERE id=?)",
+                   (preco, ref_id))
+    elif tipo == 'insumos':
+        db.execute('UPDATE insumos SET preco_compra=?, data_revisao_custo=? WHERE id=?',
+                   (preco, (em or _agora())[:10], ref_id))
+    db.execute('''INSERT INTO oc_precos (tipo, ref_id, nome, unidade, preco_anterior, preco_novo, fornecedor,
+                  pedido_id, origem, em) VALUES (?,?,?,?,?,?,?,?,?,?)''',
+               (tipo, ref_id, nome, unidade, atual or None, preco, fornecedor, pedido_id, origem, em or _agora()))
+    return True
+
+
+def _precos_do_pedido(db, pid, origem, coluna='preco_unit'):
+    ped = db.execute('SELECT * FROM oc_pedidos WHERE id=?', (pid,)).fetchone()
+    fora = []
+    for it in db.execute('SELECT * FROM oc_itens WHERE pedido_id=? ORDER BY id', (pid,)).fetchall():
+        if not _registrar_preco(db, ped['tipo'], it['ref_id'], it['nome'], it['unidade'], it[coluna],
+                                ped['fornecedor'], pid, origem):
+            fora.append(it['nome'])
+    if fora:
+        flash('Preço não atualizado no cadastro (unidade diferente da cadastrada): ' + ', '.join(fora), 'warning')
+
+
+def _iniciar_precos(db):
+    """Primeira vez: aplica, em ordem, os preços dos pedidos já lançados."""
+    if db.execute('SELECT 1 FROM oc_precos LIMIT 1').fetchone():
+        return
+    for it in db.execute('''SELECT i.*, p.tipo, p.fornecedor, p.data_pedido, p.criado_em FROM oc_itens i
+                             JOIN oc_pedidos p ON p.id=i.pedido_id ORDER BY p.data_pedido, p.id, i.id''').fetchall():
+        _registrar_preco(db, it['tipo'], it['ref_id'], it['nome'], it['unidade'],
+                         it['preco_nf'] or it['preco_unit'], it['fornecedor'], it['pedido_id'], 'pedido',
+                         it['data_pedido'] or (it['criado_em'] or '')[:16])
+    db.commit()
+
+
 def init_tables(db):
     db.executescript('''
         CREATE TABLE IF NOT EXISTS oc_pedidos (
@@ -88,6 +153,12 @@ def init_tables(db):
             fonte TEXT,
             atualizado_em TEXT
         );
+        CREATE TABLE IF NOT EXISTS oc_precos (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            tipo TEXT NOT NULL, ref_id INTEGER NOT NULL, nome TEXT, unidade TEXT,
+            preco_anterior REAL, preco_novo REAL NOT NULL, fornecedor TEXT,
+            pedido_id INTEGER, origem TEXT, em TEXT
+        );
         CREATE TABLE IF NOT EXISTS oc_distrib (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             item_id INTEGER NOT NULL REFERENCES oc_itens(id) ON DELETE CASCADE,
@@ -105,6 +176,7 @@ def init_tables(db):
         if c not in cols:
             db.execute(f'ALTER TABLE oc_itens ADD COLUMN {c} {t}')
     db.commit()
+    _iniciar_precos(db)
 
 
 def _dest_form(tipo):
@@ -137,8 +209,8 @@ def _produtos(db, tipo):
                                     fornecedor FROM insumos
                              WHERE produto_vinculado_id IS NULL ORDER BY nome COLLATE NOCASE''').fetchall()
     elif tipo == 'cafe':
-        return [{'id': i + 1, 'nome': x['nome'], 'unidade': 'pct', 'fornecedor': 'Nestlé',
-                 'preco': round(x['rs_cx'] / (x['pct_cx'] or 1), 2)} for i, x in enumerate(CAFE_INS)]
+        return _com_ultimo(db, tipo, [{'id': i + 1, 'nome': x['nome'], 'unidade': 'pct', 'fornecedor': 'Nestlé',
+                                       'preco': _preco_cadastro(db, 'cafe', i + 1)[0]} for i, x in enumerate(CAFE_INS)])
     else:
         rows = db.execute('''SELECT id, nome, unidade, preco, fornecedor FROM estoque_revenda
                              WHERE pdv='Central' AND ativo=1 ORDER BY nome COLLATE NOCASE''').fetchall()
@@ -149,8 +221,19 @@ def _produtos(db, tipo):
         for d in out:
             if d['nome'] in refs:
                 d['ref'] = refs[d['nome']]
-        return out
-    return [dict(r) for r in rows]
+        return _com_ultimo(db, tipo, out)
+    return _com_ultimo(db, tipo, [dict(r) for r in rows])
+
+
+def _com_ultimo(db, tipo, prods):
+    """Junta a cada produto a última mudança de preço (para sinalizar se subiu ou desceu)."""
+    ult = {}
+    for r in db.execute('SELECT * FROM oc_precos WHERE tipo=? ORDER BY id', (tipo,)).fetchall():
+        ult[r['ref_id']] = [r['preco_anterior'], r['preco_novo'], r['em']]
+    for p in prods:
+        if p['id'] in ult:
+            p['mud'] = ult[p['id']]
+    return prods
 
 
 def _categorias(db, tipo):
@@ -322,6 +405,7 @@ def register(app, get_db, cafe_insumos=None):
                 db.rollback(); db.close()
                 flash('Inclua pelo menos um produto com quantidade.', 'danger')
                 return redirect(url_for('oc_novo', tipo=tipo))
+            _precos_do_pedido(db, pid, 'pedido')
             db.commit(); db.close()
             flash(f'Pedido #{pid} lançado com {n} produto(s).', 'success')
             return redirect(url_for('oc_ver', pid=pid))
@@ -349,6 +433,7 @@ def register(app, get_db, cafe_insumos=None):
                        (f.get('fornecedor', '').strip(), f.get('data_pedido') or None,
                         f.get('data_prevista') or None, f.get('obs', '').strip(), pid))
             n = _salvar_itens(db, pid, ped['tipo'], f)
+            _precos_do_pedido(db, pid, 'pedido editado')
             db.commit(); db.close()
             flash(f'Pedido #{pid} atualizado ({n} produto(s)).', 'success')
             return redirect(url_for('oc_ver', pid=pid))
@@ -360,11 +445,22 @@ def register(app, get_db, cafe_insumos=None):
                                destinos=_dest_form(ped['tipo']), produtos=prods, ped=ped, itens=itens,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
+    @app.route('/compras-pedidos/precos')
+    def oc_precos():
+        db = get_db(); init_tables(db)
+        rows = db.execute('SELECT * FROM oc_precos ORDER BY em DESC, id DESC').fetchall()
+        db.close()
+        return render_template('oc_precos.html', rows=rows, TIPOS=TIPOS)
+
     @app.route('/compras-pedidos/<int:pid>')
     def oc_ver(pid):
         db = get_db(); init_tables(db)
         ped, itens = _carregar(db, pid)
         hist = [dict(r) for r in db.execute('SELECT * FROM oc_historico WHERE pedido_id=? ORDER BY id', (pid,)).fetchall()]
+        mud = {r['ref_id']: dict(r) for r in db.execute(
+            'SELECT * FROM oc_precos WHERE pedido_id=? AND preco_anterior IS NOT NULL ORDER BY id', (pid,)).fetchall()}
+        for it in itens:
+            it['mud'] = mud.get(it['ref_id'])
         db.close()
         if not ped:
             return redirect(url_for('oc_lista'))
@@ -433,6 +529,17 @@ def register(app, get_db, cafe_insumos=None):
                     sum(it['total_pedido'] for it in itens), len(itens), json.dumps(snap, ensure_ascii=False),
                     ped['nf_numero'], ped['recebido_por'], ped['separado_por'], 1 if desfeito else 0,
                     quem, motivo or None, agora))
+        # se o preço atual do produto veio deste pedido, volta ao que era antes dele
+        for ref in [r[0] for r in db.execute('SELECT DISTINCT ref_id FROM oc_precos WHERE pedido_id=?', (pid,)).fetchall()]:
+            ult = db.execute('SELECT * FROM oc_precos WHERE tipo=? AND ref_id=? ORDER BY id DESC LIMIT 1',
+                             (ped['tipo'], ref)).fetchone()
+            if not ult or ult['pedido_id'] != pid:
+                continue
+            antes = db.execute('SELECT preco_anterior FROM oc_precos WHERE tipo=? AND ref_id=? AND pedido_id=? ORDER BY id LIMIT 1',
+                               (ped['tipo'], ref, pid)).fetchone()[0]
+            if antes:
+                _registrar_preco(db, ped['tipo'], ref, ult['nome'], ult['unidade'], antes, ult['fornecedor'],
+                                 pid, 'pedido excluído')
         db.execute('DELETE FROM oc_distrib WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
         db.execute('DELETE FROM oc_itens WHERE pedido_id=?', (pid,))
         db.execute('DELETE FROM oc_pedidos WHERE id=?', (pid,))
@@ -584,6 +691,7 @@ def register(app, get_db, cafe_insumos=None):
                            (q, p if p is not None else it['preco_unit'],
                             f.get(f'obs_{it["id"]}', '').strip() or None, dest_txt, it['id']))
                 _entrada_estoque(db, ped, it, q, agora, destinos_ent.get(it['id']))
+            _precos_do_pedido(db, pid, 'nota fiscal', 'preco_nf')
             db.execute('''UPDATE oc_pedidos SET status='recebido', recebido_por=?, recebido_em=?,
                           nf_numero=?, obs_recebimento=? WHERE id=?''',
                        (quem, agora, f.get('nf_numero', '').strip() or None,
