@@ -235,6 +235,10 @@ def init_tables(db):
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             pedido_id INTEGER, evento TEXT, por TEXT, motivo TEXT, detalhe TEXT, em TEXT
         );
+        CREATE TABLE IF NOT EXISTS oc_forn_extra (
+            tipo TEXT NOT NULL, ref_id INTEGER NOT NULL, fornecedor TEXT NOT NULL,
+            PRIMARY KEY (tipo, ref_id, fornecedor)
+        );
         CREATE TABLE IF NOT EXISTS oc_referencia (
             pdv TEXT NOT NULL,
             produto TEXT NOT NULL,
@@ -272,6 +276,12 @@ def init_tables(db):
     db.commit()
     _iniciar_precos(db)
     _iniciar_packs(db)
+    if not db.execute('SELECT 1 FROM oc_forn_extra LIMIT 1').fetchone():
+        # os bombons da Mondelez também são comprados na Salvador News (17/12)
+        db.execute('''INSERT OR IGNORE INTO oc_forn_extra (tipo, ref_id, fornecedor)
+                      SELECT 'revenda', id, 'Salvador News' FROM estoque_revenda
+                      WHERE pdv='Central' AND nome IN ('SONHO DE VALSA - 20g', 'OURO BRANCO - 20g')''')
+        db.commit()
 
 
 def _dest_form(tipo):
@@ -330,6 +340,33 @@ def _com_ultimo(db, tipo, prods):
     for p in prods:
         if p['id'] in ult:
             p['mud'] = ult[p['id']]
+    return _com_fornecedores(db, tipo, prods)
+
+
+def _com_fornecedores(db, tipo, prods):
+    """Um produto pode ser comprado de vários fornecedores: o do cadastro, os de pedidos já feitos
+    e os marcados em oc_forn_extra. p['forns'] = {fornecedor: último preço pago a ele (ou None)}."""
+    pagos, extras, antes = {}, {}, {}
+    for r in db.execute('''SELECT i.ref_id, p.fornecedor, COALESCE(i.preco_nf, i.preco_unit) FROM oc_itens i
+                           JOIN oc_pedidos p ON p.id=i.pedido_id
+                           WHERE p.tipo=? AND i.ref_id IS NOT NULL AND p.fornecedor!='' ORDER BY p.id, i.id''', (tipo,)):
+        d = pagos.setdefault(r[0], {})
+        if r[2] is not None or r[1] not in d:
+            d[r[1]] = r[2]
+    for r in db.execute('SELECT ref_id, fornecedor FROM oc_forn_extra WHERE tipo=?', (tipo,)):
+        extras.setdefault(r[0], []).append(r[1])
+    for r in db.execute('SELECT ref_id, preco_anterior FROM oc_precos WHERE tipo=? AND preco_anterior IS NOT NULL ORDER BY id DESC', (tipo,)):
+        antes[r[0]] = r[1]      # o mais antigo: preço do cadastro antes das compras
+    for p in prods:
+        forns = dict(pagos.get(p['id'], {}))
+        for f in extras.get(p['id'], []):
+            forns.setdefault(f, None)
+        padrao = p.get('fornecedor')
+        if padrao and forns.get(padrao) is None:
+            # se outro fornecedor já mudou o preço do cadastro, o do padrão é o de antes
+            outros = any(v is not None for k, v in forns.items() if k != padrao)
+            forns[padrao] = antes.get(p['id'], p.get('preco')) if outros else p.get('preco')
+        p['forns'] = forns
     return prods
 
 

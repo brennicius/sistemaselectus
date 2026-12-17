@@ -123,7 +123,7 @@ const porNome = {}; PRODS.forEach(p => porNome[p.nome.toLowerCase()] = p);
 const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const num = s => { s = (s || '').toString().replace('R$','').trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
 let seq = 0;
-const FORNS = [...new Set(PRODS.map(p => p.fornecedor).filter(Boolean).concat({{ fornecedores_oc|tojson }}))]
+const FORNS = [...new Set(PRODS.flatMap(p => [p.fornecedor, ...Object.keys(p.forns || {})]).filter(Boolean).concat({{ fornecedores_oc|tojson }}))]
   .sort((a, b) => a.localeCompare(b, 'pt-BR'));
 const norm = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 const esc = t => (t || '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
@@ -169,9 +169,14 @@ function autocompletar(inp, fonte, escolher) {
   });
 }
 const fornInp = document.getElementById('fornecedor');
+// um produto pode ter mais de um fornecedor (p.forns = {nome: último preço})
+const chaveForn = (p, f) => Object.keys(p.forns || {}).find(k => norm(k) === f);
+const temForn = (p, f) => norm(p.fornecedor) === f || chaveForn(p, f) !== undefined;
+const precoDe = (p, f) => { const k = chaveForn(p, f); return k !== undefined && p.forns[k] != null ? p.forns[k] : p.preco; };
+const fornAtual = () => norm(fornInp.value.trim());
 autocompletar(fornInp, q => FORNS.filter(f => norm(f).includes(norm(q)))
     .sort((a, b) => (norm(b).startsWith(norm(q)) - norm(a).startsWith(norm(q))))
-    .map(f => ({label: f, valor: f, sub: PRODS.filter(p => p.fornecedor === f).length + ' produtos'})),
+    .map(f => ({label: f, valor: f, sub: PRODS.filter(p => temForn(p, norm(f))).length + ' produtos'})),
   it => { fornInp.value = it.valor; carregarDoFornecedor(); });
 fornInp.addEventListener('change', () => carregarDoFornecedor());
 const temQtd = tr => [...tr.querySelectorAll('.q')].some(i => num(i.value) > 0);
@@ -182,7 +187,7 @@ function carregarDoFornecedor() {
   if (f === ultimoForn && info.innerHTML) return;
   ultimoForn = f;
   if (!f) { info.textContent = ''; return; }
-  const doForn = PRODS.filter(p => norm(p.fornecedor) === f).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  const doForn = PRODS.filter(p => temForn(p, f)).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   if (!doForn.length) {
     document.querySelectorAll('#linhas tr').forEach(tr => { if (linhaVazia(tr)) tr.remove(); });
     for (let i = 0; i < 3; i++) addLinha();
@@ -192,10 +197,10 @@ function carregarDoFornecedor() {
   const ja = new Set([...document.querySelectorAll('#linhas .ref')].map(i => i.value).filter(Boolean));
   const deOutro = [...document.querySelectorAll('#linhas tr')].filter(tr => {
     const p = PRODS.find(x => String(x.id) === tr.querySelector('.ref').value);
-    return p && norm(p.fornecedor) !== f;
+    return p && !temForn(p, f);
   }).map(tr => tr.querySelector('.nome').value);
   let n = 0;
-  doForn.forEach(p => { if (!ja.has(String(p.id))) { addLinha({nome: p.nome, ref_id: p.id, unidade: p.unidade, preco_unit: p.preco, dist: {}}); n++; } });
+  doForn.forEach(p => { if (!ja.has(String(p.id))) { addLinha({nome: p.nome, ref_id: p.id, unidade: p.unidade, preco_unit: precoDe(p, f), dist: {}}); n++; } });
   addLinha();
   info.innerHTML = `<i class="bi bi-check2-circle text-success"></i> ${doForn.length} produto(s) de ${esc(fornInp.value.trim())} na lista. ` +
     'Preencha só as quantidades do que vai comprar; linhas sem quantidade não entram no pedido.' +
@@ -205,13 +210,13 @@ function buscaProdutos(q) {
   const f = norm(fornInp.value.trim());
   const hits = PRODS.filter(p => norm(p.nome).includes(norm(q)))
     .sort((a, b) => (norm(b.nome).startsWith(norm(q)) - norm(a.nome).startsWith(norm(q))) || a.nome.localeCompare(b.nome, 'pt-BR'));
-  const toIt = p => ({label: p.nome, sub: [p.fornecedor, p.preco ? brl(p.preco) : ''].filter(Boolean).join(' · '), p});
+  const toIt = p => ({label: p.nome, sub: [Object.keys(p.forns || {}).join(' / ') || p.fornecedor, precoDe(p, f) ? brl(precoDe(p, f)) : ''].filter(Boolean).join(' · '), p});
   const out = [];
   const exato = PRODS.some(p => norm(p.nome) === norm(q));
   const novo = PERMITE_NOVO && q && !exato ? [{novo: true, nome: q, label: `+ Cadastrar produto novo: "${q}"`,
                                sub: fornInp.value.trim() ? 'fornecedor ' + fornInp.value.trim() : 'escolha o fornecedor antes'}] : [];
   if (!f) return hits.slice(0, 60).map(toIt).concat(novo);
-  const doForn = hits.filter(p => norm(p.fornecedor) === f), outros = hits.filter(p => norm(p.fornecedor) !== f);
+  const doForn = hits.filter(p => temForn(p, f)), outros = hits.filter(p => !temForn(p, f));
   if (doForn.length) out.push({sep: 'Deste fornecedor'}, ...doForn.slice(0, 60).map(toIt));
   if (outros.length && q) out.push({sep: 'Outros fornecedores'}, ...outros.slice(0, 40).map(toIt));
   if (novo.length) out.push({sep: 'Produto novo'}, ...novo);
@@ -274,7 +279,8 @@ function addLinha(it) {
     if (p) {
       nome.value = p.nome;
       tr.querySelector('.unid').value = p.unidade || '';
-      if ((trocou || !tr.querySelector('.preco').value) && p.preco) tr.querySelector('.preco').value = String(p.preco).replace('.', ',');
+      const pr = precoDe(p, fornAtual());
+      if ((trocou || !tr.querySelector('.preco').value) && pr) tr.querySelector('.preco').value = String(pr).replace('.', ',');
       if (!fornInp.value && p.fornecedor) fornInp.value = p.fornecedor;
     }
     calc();
@@ -310,11 +316,27 @@ const dia = t => t ? t.slice(8, 10) + '/' + t.slice(5, 7) : '';
 function sinalPreco(tr) {
   const el = tr.querySelector('.preco-info'); if (!el) return;
   const p = PRODS.find(x => String(x.id) === tr.querySelector('.ref').value), v = num(tr.querySelector('.preco').value);
-  if (!p || !p.preco) { el.innerHTML = ''; return; }
-  if (v && Math.abs(v - p.preco) >= 0.005) el.innerHTML = `${seta(p.preco, v)} <span class="text-muted">(era ${brl(p.preco)})</span>`;
-  else if (p.mud && p.mud[0]) el.innerHTML = `${seta(p.mud[0], p.mud[1])} <span class="text-muted">em ${dia(p.mud[2])}</span>`;
+  comparaForn(tr, p);
+  const base = p ? precoDe(p, fornAtual()) : null;
+  if (!base) { el.innerHTML = ''; return; }
+  const varios = Object.keys(p.forns || {}).length > 1;
+  if (v && Math.abs(v - base) >= 0.005) el.innerHTML = `${seta(base, v)} <span class="text-muted">(era ${brl(base)})</span>`;
+  else if (!varios && p.mud && p.mud[0]) el.innerHTML = `${seta(p.mud[0], p.mud[1])} <span class="text-muted">em ${dia(p.mud[2])}</span>`;
   else el.innerHTML = '';
   el.title = p.mud && p.mud[0] ? `Última alteração em ${dia(p.mud[2])}: de ${brl(p.mud[0])} para ${brl(p.mud[1])}` : '';
+}
+
+// Produto com mais de um fornecedor: último preço de cada um, o mais barato em verde
+function comparaForn(tr, p) {
+  let el = tr.querySelector('.forn-comp');
+  if (!el) { el = document.createElement('div'); el.className = 'forn-comp small text-muted'; tr.querySelector('.nome').after(el); }
+  const lista = Object.entries((p && p.forns) || {});
+  if (lista.length < 2) { el.innerHTML = ''; return; }
+  const precos = lista.map(x => x[1]).filter(x => x != null), menor = precos.length > 1 ? Math.min(...precos) : null;
+  el.innerHTML = lista.map(([n, v]) => {
+    const t = `${esc(n)}: ${v == null ? 'sem preço' : brl(v)}`;
+    return v != null && v === menor && Math.max(...precos) > menor ? `<span class="text-success fw-bold">${t}</span>` : t;
+  }).join(' · ');
 }
 
 // Produto vendido em pack/display: mostra o preço do pack e quantos packs dá a quantidade
