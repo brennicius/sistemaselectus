@@ -547,6 +547,15 @@ def register(app, get_db, cafe_insumos=None):
         flash(f'Pedido #{pid} excluído e guardado no histórico de exclusões.' + (' A entrada no estoque foi desfeita.' if desfeito else ''), 'success')
         return redirect(url_for('oc_lista'))
 
+    @app.route('/compras-pedidos/<int:pid>/nf', methods=['POST'])
+    def oc_salvar_nf(pid):
+        db = get_db(); init_tables(db)
+        nf = request.form.get('nf_numero', '').strip() or None
+        db.execute('UPDATE oc_pedidos SET nf_numero=? WHERE id=?', (nf, pid))
+        db.commit(); db.close()
+        flash(f'Nº da nota fiscal salvo: {nf}.' if nf else 'Nº da nota fiscal apagado.', 'success')
+        return redirect(url_for('oc_ver', pid=pid))
+
     @app.route('/compras-pedidos/<int:pid>/desfazer-recebimento', methods=['POST'])
     def oc_desfazer_recebimento(pid):
         """Quem conferiu se enganou: tira a entrada do estoque e o pedido volta a 'Aguardando entrega'."""
@@ -601,7 +610,7 @@ def register(app, get_db, cafe_insumos=None):
         db.execute('''UPDATE oc_itens SET qtd_recebida=NULL, preco_nf=NULL, obs_conf=NULL, destino_entrada=NULL,
                       revisado=0, revisado_em=NULL, obs_revisao=NULL WHERE pedido_id=?''', (pid,))
         db.execute('UPDATE oc_distrib SET qtd_separada=NULL WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
-        db.execute('''UPDATE oc_pedidos SET status='aberto', nf_numero=NULL, recebido_por=NULL, recebido_em=NULL,
+        db.execute('''UPDATE oc_pedidos SET status='aberto', recebido_por=NULL, recebido_em=NULL,
                       obs_recebimento=NULL WHERE id=?''', (pid,))
         db.commit(); db.close()
         flash(f'Recebimento do pedido #{pid} desfeito: a entrada saiu do estoque e o pedido voltou para "Aguardando entrega".', 'success')

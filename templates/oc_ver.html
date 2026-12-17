@@ -30,14 +30,16 @@
   </div>
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
-{% endwith %}
 
+<form method="post" action="{{ url_for('oc_salvar_nf', pid=ped.id) }}" class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+  <label for="nf_numero" class="fw-semibold small mb-0"><i class="bi bi-file-earmark-text me-1"></i>Nº da nota fiscal</label>
+  <input id="nf_numero" name="nf_numero" class="form-control form-control-sm" style="max-width:180px" value="{{ ped.nf_numero or '' }}" placeholder="ex.: 123456">
+  <button class="btn btn-sm btn-outline-primary">Salvar NF</button>
+</form>
 {% if ped.obs %}<p class="text-muted"><i class="bi bi-chat-left-text me-1"></i>{{ ped.obs }}</p>{% endif %}
 {% if ped.recebido_em %}
 <p class="small mb-2"><i class="bi bi-person-check me-1"></i>Conferido por <strong>{{ ped.recebido_por }}</strong> em {{ ped.recebido_em[8:10] }}/{{ ped.recebido_em[5:7] }} {{ ped.recebido_em[11:16] }}
-  {% if ped.nf_numero %} · NF {{ ped.nf_numero }}{% endif %}{% if ped.obs_recebimento %} · {{ ped.obs_recebimento }}{% endif %}</p>
+  {% if ped.obs_recebimento %} · {{ ped.obs_recebimento }}{% endif %}</p>
 {% endif %}
 {% for h in hist %}
 <p class="small mb-2 text-warning-emphasis"><i class="bi bi-arrow-counterclockwise me-1"></i>{{ h.evento }} por <strong>{{ h.por }}</strong> em {{ h.em[8:10] }}/{{ h.em[5:7] }} {{ h.em[11:16] }}{% if h.motivo %} · {{ h.motivo }}{% endif %}</p>

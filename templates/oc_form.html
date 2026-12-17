@@ -10,9 +10,6 @@
   {% if tipo != 'insumos' %}<br>Para comprar o total e dividir entre os PDVs só na separação, use a coluna <strong>Dividir depois</strong>.{% endif %}</p>
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
-{% endwith %}
 
 <form method="post" id="frm">
 <div class="card shadow-sm mb-3"><div class="card-body">

@@ -7,9 +7,6 @@
   Ao confirmar, a mercadoria entra no estoque {{ 'da Cozinha/Central' if ped.tipo == 'insumos' else ('de café da Central' if ped.tipo == 'cafe' else 'Central') }} e as diferenças vão para revisão do comprador.</p>
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
-{% endwith %}
 
 <form method="post" id="frmconf">
 <div class="card shadow-sm mb-3"><div class="card-body">
@@ -20,7 +17,7 @@
     </div>
     <div class="col-md-3">
       <label class="form-label fw-semibold" for="nf_numero">Nº da nota fiscal</label>
-      <input type="text" id="nf_numero" name="nf_numero" class="form-control">
+      <input type="text" id="nf_numero" name="nf_numero" class="form-control" value="{{ ped.nf_numero or '' }}">
     </div>
     <div class="col-md-5">
       <label class="form-label fw-semibold" for="obs_recebimento">Observação da entrega</label>

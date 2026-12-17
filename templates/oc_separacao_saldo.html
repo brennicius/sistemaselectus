@@ -11,9 +11,6 @@
   <a href="{{ url_for('oc_separacao', pid=ped.id) }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Voltar à separação</a>
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
-{% endwith %}
 
 {% if not itens %}
 <div class="alert alert-success">Nenhum saldo desta nota na Central: tudo o que chegou já foi enviado ou baixado.</div>

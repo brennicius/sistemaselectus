@@ -15,11 +15,6 @@
   </div>
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% for cat, msg in messages %}
-  <div class="alert alert-{{ cat }} alert-dismissible fade show py-2">{{ msg }}<button type="button" class="btn-close" data-bs-dismiss="alert"></button></div>
-  {% endfor %}
-{% endwith %}
 
 {% if ndiv %}
 <a href="{{ url_for('oc_divergencias') }}" class="alert alert-danger d-flex align-items-center gap-2 py-2 text-decoration-none">
@@ -65,7 +60,7 @@
     <tr>
       <td class="text-muted">{{ p.id }}</td>
       <td><span class="badge {{ {'insumos':'bg-primary','revenda':'bg-success','cafe':'bg-warning text-dark'}[p.tipo] }}">{{ {'insumos':'Insumos','revenda':'Revenda','cafe':'Café'}[p.tipo] }}</span></td>
-      <td class="fw-semibold">{{ p.fornecedor }}</td>
+      <td class="fw-semibold">{{ p.fornecedor }}{% if p.nf_numero %}<div class="small text-muted fw-normal">NF {{ p.nf_numero }}</div>{% endif %}</td>
       <td class="text-center">{% if p.data_pedido %}{{ p.data_pedido[8:10] }}/{{ p.data_pedido[5:7] }}/{{ p.data_pedido[:4] }}{% else %}—{% endif %}</td>
       <td class="text-center">{{ p.n_itens }}</td>
       <td class="text-end">{{ (p.total or 0)|brl }}</td>

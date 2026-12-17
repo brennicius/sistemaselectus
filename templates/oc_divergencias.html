@@ -10,9 +10,6 @@
     {{ 'Mostrar só pendentes' if ver_todas else 'Mostrar também as revisadas' }}</a>
 </div>
 
-{% with messages = get_flashed_messages(with_categories=true) %}
-  {% for cat, msg in messages %}<div class="alert alert-{{ cat }} py-2">{{ msg }}</div>{% endfor %}
-{% endwith %}
 
 {% if not itens %}
 <div class="alert alert-success"><i class="bi bi-check-circle me-1"></i>Nenhuma divergência pendente.</div>
