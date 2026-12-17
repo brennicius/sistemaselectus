@@ -262,6 +262,8 @@ function addLinha(it) {
   if (it && it.ref_id) mostraRef(PRODS.find(x => String(x.id) === String(it.ref_id)));
   const info = document.createElement('div'); info.className = 'preco-info';
   tr.querySelector('.preco').after(info);
+  const pk = document.createElement('div'); pk.className = 'preco-info pack-info text-muted';
+  info.after(pk);
   document.getElementById('linhas').appendChild(tr);
   const nome = tr.querySelector('.nome');
   const aplicar = p => {
@@ -314,6 +316,16 @@ function sinalPreco(tr) {
   el.title = p.mud && p.mud[0] ? `Última alteração em ${dia(p.mud[2])}: de ${brl(p.mud[0])} para ${brl(p.mud[1])}` : '';
 }
 
+// Produto vendido em pack/display: mostra o preço do pack e quantos packs dá a quantidade
+function packLinha(tr, q) {
+  const el = tr.querySelector('.pack-info'); if (!el) return;
+  const p = PRODS.find(x => String(x.id) === tr.querySelector('.ref').value), u = num(tr.querySelector('.preco').value);
+  if (!p || !p.pack) { el.textContent = ''; return; }
+  const n = Math.round(q / p.pack * 100) / 100;
+  el.textContent = `pack ${p.pack}${u ? ': ' + brl(u * p.pack) : ''}` + (q ? ` · ${String(n).replace('.', ',')} pack${n > 1 ? 's' : ''}` : '');
+  el.classList.toggle('text-danger', q > 0 && q % p.pack !== 0);
+}
+
 function calc() {
   let tq = 0, tv = 0;
   document.querySelectorAll('#linhas tr').forEach(tr => {
@@ -322,6 +334,7 @@ function calc() {
     tr.querySelector('.qt').textContent = q.toLocaleString('pt-BR');
     tr.querySelector('.vt').textContent = brl(v);
     sinalPreco(tr);
+    packLinha(tr, q);
     tq += q; tv += v;
   });
   document.getElementById('tot_qtd').textContent = tq.toLocaleString('pt-BR');

@@ -67,8 +67,10 @@
       <td>{{ it.unidade or '' }}</td>
       {% for d in destinos %}<td class="text-center">{{ ('%g'|format(it.dist[d].qtd_pedida)).replace('.', ',') if d in it.dist else '' }}</td>{% endfor %}
       {% if tem_div %}<td class="text-center">{{ ('%g'|format(it.a_dividir)).replace('.', ',') if it.a_dividir > 0.005 else '' }}</td>{% endif %}
-      <td class="text-end">{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }}</td>
+      <td class="text-end">{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }}
+        {% if it.pack %}<div class="small text-muted text-nowrap">{{ ('%g'|format((it.qtd_pedida / it.pack)|round(2))).replace('.', ',') }} pack de {{ ('%g'|format(it.pack)).replace('.', ',') }}</div>{% endif %}</td>
       <td class="text-end">{{ it.preco_unit|brl if it.preco_unit is not none else '—' }}
+        {% if it.pack and it.preco_unit is not none %}<div class="small text-muted text-nowrap">pack {{ (it.preco_unit * it.pack)|brl }}</div>{% endif %}
         {% if it.mud %}{% set pc = (it.mud.preco_novo / it.mud.preco_anterior - 1) * 100 %}
         <div class="small text-nowrap {{ 'text-danger' if pc > 0 else 'text-success' }}" title="Antes: {{ it.mud.preco_anterior|brl }}">{{ '▲ subiu' if pc > 0 else '▼ desceu' }} {{ ('%.1f'|format(pc|abs)).replace('.', ',') }}%</div>{% endif %}</td>
       <td class="text-end">{{ it.total_pedido|brl }}</td>

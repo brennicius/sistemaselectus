@@ -38,6 +38,7 @@
   <thead class="table-dark" style="position:sticky;top:0;z-index:5"><tr>
     <th>Produto</th><th class="text-center" title="Produto conferido">✔ <span id="nok" class="fw-normal small"></span></th><th>Unid.</th><th class="text-end">Pedido</th><th class="text-end">Preço pedido</th>
     <th style="width:120px">Chegou</th><th style="width:130px" class="th-nf">Preço na nota (R$)</th>
+    {% if ped.tipo == 'revenda' %}<th style="width:90px" title="Unidades em cada pack/display. Fica gravado no produto.">Un./pack</th><th style="width:130px" class="th-nf">Preço do pack (R$)</th>{% endif %}
     {% if ped.tipo == 'insumos' %}<th style="min-width:230px">Entrada em</th>{% endif %}
     <th>Observação</th>
   </tr></thead>
@@ -54,6 +55,12 @@
       <td><input name="preco_{{ it.id }}" class="form-control form-control-sm text-end chk nf" inputmode="decimal"
                  data-ref="{{ it.preco_unit if it.preco_unit is not none else '' }}"
                  value="{{ ('%.2f'|format(it.preco_unit)).replace('.', ',') if it.preco_unit is not none else '' }}" aria-label="Preço na nota de {{ it.nome }}"></td>
+      {% if ped.tipo == 'revenda' %}
+      <td><input name="pack_{{ it.id }}" class="form-control form-control-sm text-end pk" inputmode="numeric"
+                 value="{{ ('%g'|format(it.pack)).replace('.', ',') if it.pack else '' }}" aria-label="Unidades por pack de {{ it.nome }}">
+          <div class="small text-muted text-end npk"></div></td>
+      <td><input class="form-control form-control-sm text-end nf pp" inputmode="decimal" aria-label="Preço do pack de {{ it.nome }}"></td>
+      {% endif %}
       {% if ped.tipo == 'insumos' %}
       {% set pc = (it.dist.get('Cozinha') or {}).get('qtd_pedida') or 0 %}{% set pn = (it.dist.get('Central') or {}).get('qtd_pedida') or 0 %}
       <td class="ent" data-pc="{{ pc }}" data-pn="{{ pn }}">
@@ -92,6 +99,23 @@ function marca() {
   document.getElementById('nok').textContent = t.filter(c => c.checked).length + '/' + t.length;
 }
 document.querySelectorAll('#tconf .tick').forEach(c => c.addEventListener('change', marca)); marca();
+// Pack: preço do pack = preço unitário x unidades; digitar um atualiza o outro
+const dec = (v, n) => String(Math.round(v * 10 ** n) / 10 ** n).replace('.', ',');
+document.querySelectorAll('#tconf .pk').forEach(pk => {
+  const tr = pk.closest('tr'), pp = tr.querySelector('.pp'), un = tr.querySelector('[name^="preco_"]'),
+        rec = tr.querySelector('[name^="rec_"]'), info = tr.querySelector('.npk');
+  const doUnit = () => { const n = num(pk.value), u = num(un.value);
+    pp.disabled = !(n > 1); pp.value = n > 1 && u !== null ? (u * n).toFixed(2).replace('.', ',') : ''; };
+  const packs = () => { const n = num(pk.value), q = num(rec.value);
+    info.textContent = n > 1 && q ? dec(q / n, 2) + ' pack' + (q / n > 1 ? 's' : '') : ''; };
+  pk.addEventListener('input', () => { doUnit(); packs(); });
+  un.addEventListener('input', doUnit);
+  rec.addEventListener('input', packs);
+  pp.addEventListener('input', () => { const n = num(pk.value), v = num(pp.value);
+    if (n > 1 && v !== null) { un.value = dec(v / n, 4);
+      un.classList.toggle('is-invalid', num(un.dataset.ref) !== null && Math.abs(num(un.dataset.ref) - v / n) > 0.005); } });
+  doUnit(); packs();
+});
 const fmt = v => String(Math.round(v * 1000) / 1000).replace('.', ',');
 document.querySelectorAll('td.ent').forEach(td => {
   const sel = td.querySelector('.ent-sel'), box = td.querySelector('.ent-div');

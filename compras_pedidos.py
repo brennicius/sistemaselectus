@@ -1,5 +1,6 @@
 """Pedidos de Compra: pedido com itens divididos por destino, conferência pelo
 estoque, alertas de divergência para o comprador e separação por PDV."""
+import os
 import json
 from datetime import datetime
 from flask import render_template, request, redirect, url_for, flash, jsonify
@@ -93,6 +94,41 @@ def _iniciar_precos(db):
     db.commit()
 
 
+def _iniciar_packs(db):
+    """Unidades por pack/display dos produtos de revenda; na primeira vez, carrega pack_inicial.json."""
+    db.execute('CREATE TABLE IF NOT EXISTS oc_pack (ref_id INTEGER PRIMARY KEY, un_pack REAL NOT NULL)')
+    if db.execute('SELECT 1 FROM oc_pack LIMIT 1').fetchone():
+        return
+    arq = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'pack_inicial.json')
+    if not os.path.exists(arq):
+        return
+    with open(arq, encoding='utf-8') as fh:
+        packs = json.load(fh)
+    for r in db.execute("SELECT id, nome FROM estoque_revenda WHERE pdv='Central'").fetchall():
+        if r['nome'] in packs:
+            db.execute('INSERT OR IGNORE INTO oc_pack (ref_id, un_pack) VALUES (?,?)', (r['id'], packs[r['nome']]))
+    db.commit()
+
+
+def _packs(db, tipo):
+    if tipo != 'revenda':
+        return {}
+    return {r['ref_id']: r['un_pack'] for r in db.execute('SELECT ref_id, un_pack FROM oc_pack').fetchall()}
+
+
+def _salvar_packs(db, itens, form):
+    """Grava o que foi digitado em "Un./pack" na conferência; apagar o campo (ou 0/1) remove o pack."""
+    for it in itens:
+        chave = f'pack_{it["id"]}'
+        if chave not in form or not it['ref_id']:
+            continue
+        v = _f(form.get(chave))
+        if v and v > 1:
+            db.execute('INSERT OR REPLACE INTO oc_pack (ref_id, un_pack) VALUES (?,?)', (it['ref_id'], v))
+        else:
+            db.execute('DELETE FROM oc_pack WHERE ref_id=?', (it['ref_id'],))
+
+
 def init_tables(db):
     db.executescript('''
         CREATE TABLE IF NOT EXISTS oc_pedidos (
@@ -177,6 +213,7 @@ def init_tables(db):
             db.execute(f'ALTER TABLE oc_itens ADD COLUMN {c} {t}')
     db.commit()
     _iniciar_precos(db)
+    _iniciar_packs(db)
 
 
 def _dest_form(tipo):
@@ -218,7 +255,9 @@ def _produtos(db, tipo):
         for r in db.execute('SELECT * FROM oc_referencia').fetchall():
             refs.setdefault(r['produto'], {})[r['pdv']] = [r['planograma'], r['semana']]
         out = [dict(r) for r in rows]
+        packs = _packs(db, tipo)
         for d in out:
+            d['pack'] = packs.get(d['id'])
             if d['nome'] in refs:
                 d['ref'] = refs[d['nome']]
         return _com_ultimo(db, tipo, out)
@@ -461,6 +500,9 @@ def register(app, get_db, cafe_insumos=None):
             'SELECT * FROM oc_precos WHERE pedido_id=? AND preco_anterior IS NOT NULL ORDER BY id', (pid,)).fetchall()}
         for it in itens:
             it['mud'] = mud.get(it['ref_id'])
+        packs = _packs(db, ped['tipo']) if ped else {}
+        for it in itens:
+            it['pack'] = packs.get(it['ref_id'])
         db.close()
         if not ped:
             return redirect(url_for('oc_lista'))
@@ -700,6 +742,8 @@ def register(app, get_db, cafe_insumos=None):
                            (q, p if p is not None else it['preco_unit'],
                             f.get(f'obs_{it["id"]}', '').strip() or None, dest_txt, it['id']))
                 _entrada_estoque(db, ped, it, q, agora, destinos_ent.get(it['id']))
+            if ped['tipo'] == 'revenda':
+                _salvar_packs(db, itens, f)
             _precos_do_pedido(db, pid, 'nota fiscal', 'preco_nf')
             db.execute('''UPDATE oc_pedidos SET status='recebido', recebido_por=?, recebido_em=?,
                           nf_numero=?, obs_recebimento=? WHERE id=?''',
@@ -716,6 +760,9 @@ def register(app, get_db, cafe_insumos=None):
             if ped['tipo'] != 'insumos':
                 return redirect(url_for('oc_separacao', pid=pid))
             return redirect(url_for('oc_ver', pid=pid))
+        packs = _packs(db, ped['tipo'])
+        for it in itens:
+            it['pack'] = packs.get(it['ref_id'])
         db.close()
         return render_template('oc_conferir.html', ped=ped, itens=itens, TIPOS=TIPOS,
                                agora=datetime.now().strftime('%Y-%m-%d %H:%M'))
