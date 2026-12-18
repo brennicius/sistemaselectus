@@ -34,7 +34,7 @@
 <ul class="nav nav-pills mb-2" id="abas">
   <li class="nav-item"><a class="nav-link active" href="#" data-c="1">Compra 1 · quinta</a></li>
   <li class="nav-item"><a class="nav-link" href="#" data-c="2">Compra 2 · próx. seg/ter</a></li>
-  <li class="nav-item"><a class="nav-link" href="#" data-c="3" title="O que era da Compra 1 e você não pediu">Compra 3 · pendente da 1</a></li>
+  <li class="nav-item"><a class="nav-link" href="#" data-c="3" title="O que ficou faltando das compras 1 e 2: o que você pediu a menos e o que o fornecedor não tem">Compra 3 · o que ficou faltando</a></li>
 </ul>
 <div class="row g-3">
   <div class="col-xl-9">
@@ -78,6 +78,11 @@
 <script>
 const PDVS = {{ PDVS|tojson }};
 const L = {{ linhas|tojson }};
+const EST = {{ estados|tojson }};
+const RODADA = {{ rod.id }};
+const estadoDe = (c, f) => ((EST[c] || {})[f] || {estado: 'rascunho'});
+const CHIP = {rascunho: ['secondary', 'Rascunho'], enviado: ['warning text-dark', 'Enviado ao fornecedor'], confirmado: ['success', 'Pedido criado']};
+const chipDe = (c, f) => { const e = estadoDe(c, f), k = CHIP[e.estado]; return `<span class="badge bg-${k[0]}">${k[1]}${e.pedido_id ? ' #' + e.pedido_id : ''}</span>`; };
 const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
 const fmt = v => String(Math.round(v * 100) / 100).replace('.', ',');
 const num = s => { const v = parseFloat(String(s || '').replace(',', '.')); return isNaN(v) ? null : v; };
@@ -108,7 +113,7 @@ function totais(l, n) {
   const soma = PDVS.reduce((s, [c]) => s + pedirPdv(l, n, c), 0);
   return {sug, pedir: arred(soma + aj, l.qtd_min), aj};
 }
-function pendente(l) { const t = totais(l, 1); return Math.max(0, t.sug - t.pedir); }
+function pendente(l) { return [1, 2].reduce((s, n) => { const t = totais(l, n); return s + Math.max(0, t.sug - t.pedir); }, 0); }
 function mudou(l, n) { return PDVS.some(([c]) => { const d = cel(l, n, c); return d.pedir != null && Math.abs(d.pedir - d.sugerida) > 1e-9; }); }
 function celCam(l) {
   if (!l.cam_total) return '<td></td>';
@@ -138,7 +143,7 @@ function desenha() {
       const d = cel(l, compra === 3 ? 1 : compra, c);
       if (compra === 3) {
         if (d.fora) { g.h += `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" disabled></td>`; return; }
-        const p = Math.max(0, d.sugerida - pedirPdv(l, 1, c));
+        const p = [1, 2].reduce((s, n) => s + Math.max(0, cel(l, n, c).sugerida - pedirPdv(l, n, c)), 0);
         g.h += `<td class="sg-cel ${p > 0 ? 'fw-bold text-danger' : 'text-muted'}">${p > 0 ? fmt(p) : ''}</td>`; return; }
       const v = d.pedir == null ? d.sugerida : d.pedir;
       g.h += d.fora ? `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" value="" disabled title="Fora do planograma deste PDV"></td>`
@@ -157,7 +162,7 @@ function desenha() {
   const nomes = Object.keys(tf).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   let totS = 0, totP = 0;
   document.getElementById('forns').innerHTML = nomes.map(n => { totS += tf[n].sug; totP += tf[n].ped;
-    return `<tr><td>${esc(n)}</td><td class="text-end">${brl(tf[n].sug)}</td><td class="text-end fw-bold">${brl(tf[n].ped)}</td></tr>`; }).join('') +
+    return `<tr><td>${esc(n)}${compra !== 3 ? '<div>' + chipDe(compra, n) + '</div>' : ''}</td><td class="text-end">${brl(tf[n].sug)}</td><td class="text-end fw-bold">${brl(tf[n].ped)}</td></tr>`; }).join('') +
     `<tr class="table-light fw-bold"><td>TOTAL</td><td class="text-end">${brl(totS)}</td><td class="text-end">${brl(totP)}</td></tr>`;
 }
 document.getElementById('corpo').addEventListener('change', e => {
@@ -179,7 +184,7 @@ function resumoPorFornecedor() {
   L.forEach(l => { const t = compra === 3 ? {pedir: pendente(l)} : totais(l, compra); if (t.pedir > 0) (m[l.fornecedor || 'Sem fornecedor'] = m[l.fornecedor || 'Sem fornecedor'] || []).push([l.produto, t.pedir, t.pedir * (l.preco || 0)]); });
   return m;
 }
-const tituloCompra = () => ({1: 'Compra 1 · entrega de quinta', 2: 'Compra 2 · próxima segunda/terça', 3: 'Compra 3 · pendente da Compra 1'})[compra];
+const tituloCompra = () => ({1: 'Compra 1 · entrega de quinta', 2: 'Compra 2 · próxima segunda/terça', 3: 'Compra 3 · o que ficou faltando'})[compra];
 function textoForn(n, itens) {
   const hoje = new Date().toLocaleDateString('pt-BR');
   return `Pedido Selectus — ${n}\n${tituloCompra()} · ${hoje}\n\n` + itens.map(i => `${i[0]}: ${fmt(i[1])}`).join('\n');
@@ -192,26 +197,70 @@ async function copiar(txt, btn) {
   try { await navigator.clipboard.writeText(txt); } catch (e) { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
   const o = btn.textContent; btn.textContent = 'Copiado!'; setTimeout(() => btn.textContent = o, 1500);
 }
+function proxDia(dow) { const d = new Date(); d.setDate(d.getDate() + ((dow - d.getDay() + 7) % 7)); return d.toISOString().slice(0, 10); }
+function itensDoForn(n) {
+  return L.filter(l => (l.fornecedor || 'Sem fornecedor') === n).map(l => {
+    const t = totais(l, compra), dest = {}; let soma = 0;
+    PDVS.forEach(([c]) => { if (cel(l, compra, c).fora) return; const q = pedirPdv(l, compra, c); if (q > 0) { dest[c] = q; soma += q; } });
+    const qtd = Math.max(t.pedir, soma); if (qtd - soma > 1e-9) dest['Central'] = qtd - soma;
+    return {linha: l.id, produto: l.produto, qtd, preco: l.preco || 0, dest, ok: true};
+  }).filter(i => i.qtd > 0);
+}
+function cartao(n, k, itens, tot) {
+  const e = estadoDe(compra, n), est = e.estado, pode = compra !== 3;
+  let acoes = '';
+  if (pode && est === 'rascunho') acoes = `<button class="btn btn-sm btn-warning" data-acao="enviado" data-k="${k}">Marcar como enviado</button>`;
+  if (pode && est === 'enviado') acoes = `<button class="btn btn-sm btn-success" data-acao="confirmar" data-k="${k}">Fornecedor confirmou…</button>
+      <button class="btn btn-sm btn-link" data-acao="rascunho" data-k="${k}">voltar p/ rascunho</button>`;
+  if (est === 'confirmado' && e.pedido_id) acoes = `<a class="btn btn-sm btn-outline-success" href="/compras-pedidos/${e.pedido_id}">Ver pedido #${e.pedido_id}</a>`;
+  return `<div class="card mb-3" data-k="${k}"><div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-1"><span><b>${esc(n)}</b> ${pode ? chipDe(compra, n) : ''}</span>
+      <span class="d-flex gap-1 align-items-center flex-wrap"><span class="text-muted small me-1">${itens.length ? itens.length + ' produto(s) · ' + brl(tot) : 'já virou pedido'}</span>
+      <button class="btn btn-sm btn-outline-primary" data-acao="copiar" data-k="${k}">Copiar</button>
+      <button class="btn btn-sm btn-outline-secondary" data-acao="txt" data-k="${k}">Baixar .txt</button>${acoes}</span></div>
+      <div class="sg-conf"></div>
+      <table class="table table-sm mb-0"><thead><tr><th>Produto</th><th class="text-end" style="width:110px">Quantidade</th></tr></thead><tbody>` +
+      itens.map(i => `<tr><td>${esc(i[0])}</td><td class="text-end fw-bold">${fmt(i[1])}</td></tr>`).join('') + `</tbody></table></div>`;
+}
 function abrirResumo() {
   const m = resumoPorFornecedor(); window.__rs = m;
   document.getElementById('rsTitulo').textContent = tituloCompra();
+  Object.entries(EST[compra] || {}).forEach(([n, e]) => { if (e.estado === 'confirmado' && !m[n]) m[n] = []; });
   const nomes = Object.keys(m).sort((a, b) => a.localeCompare(b, 'pt-BR'));
-  document.getElementById('rsCorpo').innerHTML = nomes.length ? nomes.map((n, k) => {
-    const tot = m[n].reduce((s, i) => s + i[2], 0);
-    return `<div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center"><b>${esc(n)}</b>
-      <span><span class="text-muted small me-2">${m[n].length} produto(s) · ${brl(tot)}</span>
-      <button class="btn btn-sm btn-outline-primary" data-acao="copiar" data-k="${k}">Copiar</button>
-      <button class="btn btn-sm btn-outline-secondary" data-acao="txt" data-k="${k}">Baixar .txt</button></span></div>
-      <table class="table table-sm mb-0"><thead><tr><th>Produto</th><th class="text-end" style="width:110px">Quantidade</th></tr></thead><tbody>` +
-      m[n].map(i => `<tr><td>${esc(i[0])}</td><td class="text-end fw-bold">${fmt(i[1])}</td></tr>`).join('') + `</tbody></table></div>`; }).join('')
-    : '<p class="text-muted">Nada a pedir nesta compra.</p>';
   window.__rsNomes = nomes;
+  document.getElementById('rsCorpo').innerHTML = nomes.length ? nomes.map((n, k) => cartao(n, k, m[n], m[n].reduce((s, i) => s + i[2], 0))).join('') : '<p class="text-muted">Nada a pedir nesta compra.</p>';
   bootstrap.Modal.getOrCreateInstance(document.getElementById('mdResumo')).show();
 }
+async function post(url, corpo) {
+  const r = await fetch(url, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(corpo)});
+  const j = await r.json().catch(() => ({})); if (!r.ok) { alert(j.erro || 'Não consegui salvar.'); return null; } return j;
+}
+function abrirConferencia(n, k) {
+  const itens = itensDoForn(n), card = document.querySelector(`#rsCorpo .card[data-k="${k}"] .sg-conf`);
+  window.__conf = itens;
+  card.innerHTML = `<div class="p-2 border-bottom bg-light"><div class="small mb-2"><b>O fornecedor confirmou?</b> Desmarque o que ele <b>não tem</b>: sai do pedido e volta como pendência na Compra 3.</div>
+    ${itens.map((i, x) => `<div class="form-check"><input class="form-check-input" type="checkbox" checked data-x="${x}" id="ck${k}_${x}"><label class="form-check-label" for="ck${k}_${x}">${esc(i.produto)} — <b>${fmt(i.qtd)}</b></label></div>`).join('')}
+    <div class="d-flex gap-2 align-items-center mt-2 flex-wrap"><label class="small">Entrega prevista <input type="date" class="form-control form-control-sm d-inline-block w-auto" id="dp${k}" value="${proxDia(compra === 1 ? 4 : 1)}"></label>
+      <button class="btn btn-sm btn-success" data-acao="criar" data-k="${k}">Criar pedido de compra</button></div></div>`;
+}
 document.getElementById('btResumo').addEventListener('click', abrirResumo);
-document.getElementById('rsCorpo').addEventListener('click', e => {
-  const b = e.target.closest('button[data-acao]'); if (!b) return; const n = window.__rsNomes[+b.dataset.k], txt = textoForn(n, window.__rs[n]);
-  b.dataset.acao === 'copiar' ? copiar(txt, b) : baixarTxt(n, txt);
+document.getElementById('rsCorpo').addEventListener('click', async e => {
+  const b = e.target.closest('button[data-acao]'); if (!b) return; const k = +b.dataset.k, n = window.__rsNomes[k], ac = b.dataset.acao;
+  if (ac === 'copiar') return copiar(textoForn(n, window.__rs[n]), b);
+  if (ac === 'txt') return baixarTxt(n, textoForn(n, window.__rs[n]));
+  if (ac === 'confirmar') return abrirConferencia(n, k);
+  if (ac === 'enviado' || ac === 'rascunho') {
+    if (!await post('{{ url_for("sg_estado") }}', {rodada: RODADA, compra, fornecedor: n, estado: ac})) return;
+    (EST[compra] = EST[compra] || {})[n] = {estado: ac}; abrirResumo(); desenha(); return;
+  }
+  if (ac === 'criar') {
+    const itens = window.__conf.map((i, x) => ({...i, ok: document.getElementById(`ck${k}_${x}`).checked}));
+    const nok = itens.filter(i => i.ok).length;
+    if (!confirm(`Criar o pedido de compra de ${n} com ${nok} produto(s)` + (nok < itens.length ? ` e marcar ${itens.length - nok} como "fornecedor não tem"` : '') + '?')) return;
+    b.disabled = true;
+    const r = await post('{{ url_for("sg_confirmar") }}', {rodada: RODADA, compra, fornecedor: n, data_prevista: document.getElementById('dp' + k).value, itens});
+    if (!r) { b.disabled = false; return; }
+    location.reload();
+  }
 });
 document.getElementById('rsCopiarTudo').addEventListener('click', e => copiar(window.__rsNomes.map(n => textoForn(n, window.__rs[n])).join('\n\n----------\n\n'), e.target));
 document.getElementById('abas').addEventListener('click', e => { const a = e.target.closest('a'); if (!a) return; e.preventDefault();
