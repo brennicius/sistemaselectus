@@ -59,11 +59,22 @@
   <div class="col-xl-3">
     <div class="card shadow-sm"><div class="card-body p-2">
       <h6 class="mb-2"><i class="bi bi-truck me-1"></i>Total por fornecedor · <span id="tituloC"></span></h6>
+      <button type="button" class="btn btn-sm btn-primary w-100 mb-2" id="btResumo"><i class="bi bi-card-list me-1"></i>Resumo para enviar ao fornecedor</button>
       <table class="table table-sm mb-0 sg-forn"><thead><tr><th>Fornecedor</th><th class="text-end">Sugerido</th><th class="text-end">A pedir</th></tr></thead>
       <tbody id="forns"></tbody></table>
     </div></div>
   </div>
 </div>
+<div class="modal fade" id="mdResumo" tabindex="-1"><div class="modal-dialog modal-lg modal-dialog-scrollable"><div class="modal-content">
+  <div class="modal-header"><h5 class="modal-title"><i class="bi bi-card-list me-2"></i>Resumo por fornecedor · <span id="rsTitulo"></span></h5>
+    <button type="button" class="btn-close" data-bs-dismiss="modal"></button></div>
+  <div class="modal-body">
+    <p class="small text-muted">Só o total de cada produto (todos os PDVs somados), pronto para dar print ou copiar. Reflete o que está nas caixas "a pedir" agora.</p>
+    <div id="rsCorpo"></div>
+  </div>
+  <div class="modal-footer"><button type="button" class="btn btn-outline-secondary btn-sm" id="rsCopiarTudo">Copiar tudo</button>
+    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Fechar</button></div>
+</div></div></div>
 <script>
 const PDVS = {{ PDVS|tojson }};
 const L = {{ linhas|tojson }};
@@ -163,6 +174,46 @@ document.getElementById('corpo').addEventListener('click', e => {
   window.__col.has(n) ? window.__col.delete(n) : window.__col.add(n); desenha(); });
 document.getElementById('btRecolher').addEventListener('click', () => { window.__col = new Set(window.__grupos || []); desenha(); });
 document.getElementById('btExpandir').addEventListener('click', () => { window.__col = new Set(); desenha(); });
+function resumoPorFornecedor() {
+  const m = {};
+  L.forEach(l => { const t = compra === 3 ? {pedir: pendente(l)} : totais(l, compra); if (t.pedir > 0) (m[l.fornecedor || 'Sem fornecedor'] = m[l.fornecedor || 'Sem fornecedor'] || []).push([l.produto, t.pedir, t.pedir * (l.preco || 0)]); });
+  return m;
+}
+const tituloCompra = () => ({1: 'Compra 1 · entrega de quinta', 2: 'Compra 2 · próxima segunda/terça', 3: 'Compra 3 · pendente da Compra 1'})[compra];
+function textoForn(n, itens) {
+  const hoje = new Date().toLocaleDateString('pt-BR');
+  return `Pedido Selectus — ${n}\n${tituloCompra()} · ${hoje}\n\n` + itens.map(i => `${i[0]}: ${fmt(i[1])}`).join('\n');
+}
+function baixarTxt(nome, txt) {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([txt], {type: 'text/plain;charset=utf-8'}));
+  a.download = ('Pedido ' + nome + ' ' + new Date().toISOString().slice(0, 10) + '.txt').replace(/[\\/:*?"<>|]/g, '-'); a.click(); URL.revokeObjectURL(a.href);
+}
+async function copiar(txt, btn) {
+  try { await navigator.clipboard.writeText(txt); } catch (e) { const t = document.createElement('textarea'); t.value = txt; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+  const o = btn.textContent; btn.textContent = 'Copiado!'; setTimeout(() => btn.textContent = o, 1500);
+}
+function abrirResumo() {
+  const m = resumoPorFornecedor(); window.__rs = m;
+  document.getElementById('rsTitulo').textContent = tituloCompra();
+  const nomes = Object.keys(m).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  document.getElementById('rsCorpo').innerHTML = nomes.length ? nomes.map((n, k) => {
+    const tot = m[n].reduce((s, i) => s + i[2], 0);
+    return `<div class="card mb-3"><div class="card-header d-flex justify-content-between align-items-center"><b>${esc(n)}</b>
+      <span><span class="text-muted small me-2">${m[n].length} produto(s) · ${brl(tot)}</span>
+      <button class="btn btn-sm btn-outline-primary" data-acao="copiar" data-k="${k}">Copiar</button>
+      <button class="btn btn-sm btn-outline-secondary" data-acao="txt" data-k="${k}">Baixar .txt</button></span></div>
+      <table class="table table-sm mb-0"><thead><tr><th>Produto</th><th class="text-end" style="width:110px">Quantidade</th></tr></thead><tbody>` +
+      m[n].map(i => `<tr><td>${esc(i[0])}</td><td class="text-end fw-bold">${fmt(i[1])}</td></tr>`).join('') + `</tbody></table></div>`; }).join('')
+    : '<p class="text-muted">Nada a pedir nesta compra.</p>';
+  window.__rsNomes = nomes;
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('mdResumo')).show();
+}
+document.getElementById('btResumo').addEventListener('click', abrirResumo);
+document.getElementById('rsCorpo').addEventListener('click', e => {
+  const b = e.target.closest('button[data-acao]'); if (!b) return; const n = window.__rsNomes[+b.dataset.k], txt = textoForn(n, window.__rs[n]);
+  b.dataset.acao === 'copiar' ? copiar(txt, b) : baixarTxt(n, txt);
+});
+document.getElementById('rsCopiarTudo').addEventListener('click', e => copiar(window.__rsNomes.map(n => textoForn(n, window.__rs[n])).join('\n\n----------\n\n'), e.target));
 document.getElementById('abas').addEventListener('click', e => { const a = e.target.closest('a'); if (!a) return; e.preventDefault();
   document.querySelectorAll('#abas a').forEach(x => x.classList.toggle('active', x === a)); compra = +a.dataset.c; desenha(); });
 const sel = document.getElementById('fForn');
