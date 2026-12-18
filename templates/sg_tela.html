@@ -9,7 +9,10 @@
 .sg-cel small{display:block;color:#6c757d;font-size:.7rem;line-height:1}
 .sg-fora input{background:#d9d9d9!important;border-color:#bfbfbf;color:#888}
 .sg-fora small{visibility:hidden}
-.sg-cat td{background:#e9eef5;font-weight:700}
+.sg-cat td{background:#e9eef5;font-weight:700;cursor:pointer;user-select:none}
+.sg-cat .sg-seta{display:inline-block;width:1.1em;transition:transform .15s}
+.sg-cat.fechada .sg-seta{transform:rotate(-90deg)}
+.sg-cat small{font-weight:400;color:#546e7a;margin-left:.5rem}
 .sg-dif{background:#fff8e1}
 .sg-forn td{font-size:.9rem}
 </style>
@@ -38,6 +41,8 @@
       <select id="fForn" class="form-select form-select-sm" style="max-width:220px"><option value="">Todos os fornecedores</option></select>
       <input id="fBusca" class="form-control form-control-sm" style="max-width:260px" placeholder="Buscar produto…">
       <label class="small align-self-center"><input type="checkbox" id="fDif"> só o que mudei</label>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="btRecolher">Recolher tudo</button>
+      <button type="button" class="btn btn-sm btn-outline-secondary" id="btExpandir">Expandir tudo</button>
     </div>
     <div class="card shadow-sm"><div class="table-responsive" style="max-height:calc(100vh - 230px);overflow:auto">
     <table class="table table-sm table-bordered mb-0" id="sg">
@@ -80,7 +85,7 @@ function mudou(l, n) { return PDVS.some(([c]) => { const d = cel(l, n, c); retur
 function desenha() {
   const forn = document.getElementById('fForn').value, q = document.getElementById('fBusca').value.toLowerCase(), so = document.getElementById('fDif').checked;
   document.getElementById('tituloC').textContent = compra === 3 ? 'Compra 3' : 'Compra ' + compra;
-  let h = '', cat = '', tf = {};
+  let h = '', cat = '', tf = {}; const grupos = []; let g = null;
   const head = document.querySelector('#sg thead tr');
   L.forEach(l => {
     const t = compra === 3 ? {sug: pendente(l), pedir: pendente(l), aj: 0} : totais(l, compra);
@@ -90,22 +95,28 @@ function desenha() {
     tf[f] = tf[f] || {sug: 0, ped: 0};
     tf[f].sug += t.sug * (l.preco || 0); tf[f].ped += t.pedir * (l.preco || 0);
     if ((forn && f !== forn) || (q && !l.produto.toLowerCase().includes(q)) || (so && compra !== 3 && !mudou(l, compra))) return;
-    if (l.categoria !== cat) { cat = l.categoria; h += `<tr class="sg-cat"><td colspan="${5 + PDVS.length + 3}">${esc(cat)}</td></tr>`; }
-    h += `<tr data-id="${l.id}"${compra !== 3 && mudou(l, compra) ? ' class="sg-dif"' : ''}><td class="fw-semibold">${esc(l.produto)}</td><td>${esc(f)}</td>
+    if (l.categoria !== cat) { cat = l.categoria; g = {nome: cat, n: 0, valor: 0, h: ''}; grupos.push(g); }
+    g.n++; g.valor += t.pedir * (l.preco || 0);
+    g.h += `<tr data-cat="${esc(cat)}" data-id="${l.id}"${compra !== 3 && mudou(l, compra) ? ' class="sg-dif"' : ''}><td class="fw-semibold">${esc(l.produto)}</td><td>${esc(f)}</td>
       <td class="text-end">${l.qtd_min ? fmt(l.qtd_min) : ''}</td><td class="text-end">${l.preco ? brl(l.preco) : '—'}</td>`;
     PDVS.forEach(([c]) => {
       const d = cel(l, compra === 3 ? 1 : compra, c);
       if (compra === 3) {
-        if (d.fora) { h += `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" disabled></td>`; return; }
+        if (d.fora) { g.h += `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" disabled></td>`; return; }
         const p = Math.max(0, d.sugerida - pedirPdv(l, 1, c));
-        h += `<td class="sg-cel ${p > 0 ? 'fw-bold text-danger' : 'text-muted'}">${p > 0 ? fmt(p) : ''}</td>`; return; }
+        g.h += `<td class="sg-cel ${p > 0 ? 'fw-bold text-danger' : 'text-muted'}">${p > 0 ? fmt(p) : ''}</td>`; return; }
       const v = d.pedir == null ? d.sugerida : d.pedir;
-      h += d.fora ? `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" value="" disabled title="Fora do planograma deste PDV"></td>`
+      g.h += d.fora ? `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" value="" disabled title="Fora do planograma deste PDV"></td>`
         : `<td class="sg-cel"><small>${fmt(d.sugerida)}</small><input class="form-control form-control-sm sg-q" data-c="${c}" data-id="${l.id}" inputmode="decimal" value="${fmt(v)}"></td>`;
     });
-    h += `<td class="sg-cel text-muted">${t.aj ? (t.aj > 0 ? '+' : '') + fmt(t.aj) : ''}</td>
+    g.h += `<td class="sg-cel text-muted">${t.aj ? (t.aj > 0 ? '+' : '') + fmt(t.aj) : ''}</td>
       <td class="text-end">${fmt(t.sug)}</td><td class="text-end fw-bold">${fmt(t.pedir)}</td><td class="text-end">${brl(t.pedir * (l.preco || 0))}</td></tr>`;
   });
+  const colapsadas = window.__col || (window.__col = new Set());
+  grupos.forEach(g2 => { const f2 = colapsadas.has(g2.nome);
+    h += `<tr class="sg-cat${f2 ? ' fechada' : ''}" data-grupo="${esc(g2.nome)}"><td colspan="${5 + PDVS.length + 3}"><span class="sg-seta">▾</span>${esc(g2.nome)}<small>${g2.n} produto${g2.n > 1 ? 's' : ''} · ${brl(g2.valor)}</small></td></tr>`;
+    if (!f2) h += g2.h; });
+  window.__grupos = grupos.map(x => x.nome);
   const vazio = compra === 3 ? 'Nada pendente: tudo o que foi sugerido na Compra 1 está sendo pedido. Se você pedir menos que a sugestão na Compra 1, a diferença aparece aqui.' : 'Nada para mostrar.';
   document.getElementById('corpo').innerHTML = h || `<tr><td colspan="${5 + PDVS.length + 3}" class="text-center text-muted p-3">${vazio}</td></tr>`;
   const nomes = Object.keys(tf).sort((a, b) => a.localeCompare(b, 'pt-BR'));
@@ -122,6 +133,12 @@ document.getElementById('corpo').addEventListener('change', e => {
     body: JSON.stringify({linha: l.id, compra, destino: i.dataset.c, valor: d.pedir})});
   const y = document.querySelector('.table-responsive').scrollTop; desenha(); document.querySelector('.table-responsive').scrollTop = y;
 });
+document.getElementById('corpo').addEventListener('click', e => {
+  const r = e.target.closest('tr.sg-cat'); if (!r) return;
+  const n = r.dataset.grupo; window.__col = window.__col || new Set();
+  window.__col.has(n) ? window.__col.delete(n) : window.__col.add(n); desenha(); });
+document.getElementById('btRecolher').addEventListener('click', () => { window.__col = new Set(window.__grupos || []); desenha(); });
+document.getElementById('btExpandir').addEventListener('click', () => { window.__col = new Set(); desenha(); });
 document.getElementById('abas').addEventListener('click', e => { const a = e.target.closest('a'); if (!a) return; e.preventDefault();
   document.querySelectorAll('#abas a').forEach(x => x.classList.toggle('active', x === a)); compra = +a.dataset.c; desenha(); });
 const sel = document.getElementById('fForn');
