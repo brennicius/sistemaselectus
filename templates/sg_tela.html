@@ -1,0 +1,129 @@
+{% extends "base.html" %}
+{% block title %}Sugestão de Compras{% endblock %}
+{% block content %}
+<style>
+#sg th{position:sticky;top:0;z-index:5;white-space:nowrap}
+#sg td{vertical-align:middle}
+.sg-q{width:58px;text-align:center}
+.sg-cel{text-align:center;min-width:76px}
+.sg-cel small{display:block;color:#6c757d;font-size:.7rem;line-height:1}
+.sg-fora input{background:#d9d9d9!important;border-color:#bfbfbf;color:#888}
+.sg-fora small{visibility:hidden}
+.sg-cat td{background:#e9eef5;font-weight:700}
+.sg-dif{background:#fff8e1}
+.sg-forn td{font-size:.9rem}
+</style>
+<div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-lightbulb me-2"></i>Sugestão de Compras</h1>
+    {% if rod %}<p class="mb-0">Rodada de {{ rod.criada_em[8:10] }}/{{ rod.criada_em[5:7] }} às {{ rod.criada_em[11:16] }} · {{ rod.n_linhas }} produtos · origem: {{ rod.fonte or 'P75' }}.
+      Em cada PDV o número pequeno é a sugestão; a caixa é o que você vai pedir. Caixa cinza = produto fora do planograma daquele PDV.</p>
+    {% else %}<p class="mb-0">Nenhuma rodada enviada ainda. Depois do tipo 2, peça: "envie a sugestão".</p>{% endif %}
+  </div>
+  {% if rodadas|length > 1 %}
+  <form method="get"><select name="rodada" class="form-select form-select-sm" onchange="this.form.submit()">
+    {% for r in rodadas %}<option value="{{ r.id }}" {{ 'selected' if rod and r.id == rod.id }}>Rodada {{ r.criada_em[8:10] }}/{{ r.criada_em[5:7] }} {{ r.criada_em[11:16] }}</option>{% endfor %}
+  </select></form>
+  {% endif %}
+</div>
+{% if rod %}
+<ul class="nav nav-pills mb-2" id="abas">
+  <li class="nav-item"><a class="nav-link active" href="#" data-c="1">Compra 1 · quinta</a></li>
+  <li class="nav-item"><a class="nav-link" href="#" data-c="2">Compra 2 · próx. seg/ter</a></li>
+  <li class="nav-item"><a class="nav-link" href="#" data-c="3" title="O que era da Compra 1 e você não pediu">Compra 3 · pendente da 1</a></li>
+</ul>
+<div class="row g-3">
+  <div class="col-xl-9">
+    <div class="d-flex gap-2 mb-2 flex-wrap">
+      <select id="fForn" class="form-select form-select-sm" style="max-width:220px"><option value="">Todos os fornecedores</option></select>
+      <input id="fBusca" class="form-control form-control-sm" style="max-width:260px" placeholder="Buscar produto…">
+      <label class="small align-self-center"><input type="checkbox" id="fDif"> só o que mudei</label>
+    </div>
+    <div class="card shadow-sm"><div class="table-responsive" style="max-height:calc(100vh - 230px);overflow:auto">
+    <table class="table table-sm table-bordered mb-0" id="sg">
+      <thead class="table-dark"><tr>
+        <th>Produto</th><th>Fornecedor</th><th class="text-end" title="Quantidade mínima de compra">Mín.</th><th class="text-end">Unit.</th>
+        {% for c, nome in PDVS %}<th class="text-center">{{ nome }}</th>{% endfor %}
+        <th class="text-center" title="Ajuste do estoque da Central (desejado menos o que já há) e do arredondamento">Central</th>
+        <th class="text-end">Sugerido</th><th class="text-end">A pedir</th><th class="text-end">Valor (R$)</th>
+      </tr></thead>
+      <tbody id="corpo"></tbody>
+    </table></div></div>
+  </div>
+  <div class="col-xl-3">
+    <div class="card shadow-sm"><div class="card-body p-2">
+      <h6 class="mb-2"><i class="bi bi-truck me-1"></i>Total por fornecedor · <span id="tituloC"></span></h6>
+      <table class="table table-sm mb-0 sg-forn"><thead><tr><th>Fornecedor</th><th class="text-end">Sugerido</th><th class="text-end">A pedir</th></tr></thead>
+      <tbody id="forns"></tbody></table>
+    </div></div>
+  </div>
+</div>
+<script>
+const PDVS = {{ PDVS|tojson }};
+const L = {{ linhas|tojson }};
+const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+const fmt = v => String(Math.round(v * 100) / 100).replace('.', ',');
+const num = s => { const v = parseFloat(String(s || '').replace(',', '.')); return isNaN(v) ? null : v; };
+const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let compra = 1;
+const arred = (q, m) => q <= 0 ? 0 : (m ? Math.ceil(q / m - 1e-9) * m : Math.ceil(q - 1e-9));
+function cel(l, n, c) { return (l.dest[n] || {})[c] || {sugerida: 0, fora: 0, pedir: null}; }
+function pedirPdv(l, n, c) { const d = cel(l, n, c); return d.pedir == null ? d.sugerida : d.pedir; }
+function totais(l, n) {
+  const sug = l['c' + n + '_total'] || 0;
+  const aj = l['aj' + n] || 0;
+  const soma = PDVS.reduce((s, [c]) => s + pedirPdv(l, n, c), 0);
+  return {sug, pedir: arred(soma + aj, l.qtd_min), aj};
+}
+function pendente(l) { const t = totais(l, 1); return Math.max(0, t.sug - t.pedir); }
+function mudou(l, n) { return PDVS.some(([c]) => { const d = cel(l, n, c); return d.pedir != null && Math.abs(d.pedir - d.sugerida) > 1e-9; }); }
+function desenha() {
+  const forn = document.getElementById('fForn').value, q = document.getElementById('fBusca').value.toLowerCase(), so = document.getElementById('fDif').checked;
+  document.getElementById('tituloC').textContent = compra === 3 ? 'Compra 3' : 'Compra ' + compra;
+  let h = '', cat = '', tf = {};
+  const head = document.querySelector('#sg thead tr');
+  L.forEach(l => {
+    const t = compra === 3 ? {sug: pendente(l), pedir: pendente(l), aj: 0} : totais(l, compra);
+    if (compra !== 3 && t.sug <= 0 && t.pedir <= 0) return;
+    if (compra === 3 && t.sug <= 0) return;
+    const f = l.fornecedor || '—';
+    tf[f] = tf[f] || {sug: 0, ped: 0};
+    tf[f].sug += t.sug * (l.preco || 0); tf[f].ped += t.pedir * (l.preco || 0);
+    if ((forn && f !== forn) || (q && !l.produto.toLowerCase().includes(q)) || (so && compra !== 3 && !mudou(l, compra))) return;
+    if (l.categoria !== cat) { cat = l.categoria; h += `<tr class="sg-cat"><td colspan="${5 + PDVS.length + 3}">${esc(cat)}</td></tr>`; }
+    h += `<tr data-id="${l.id}"${compra !== 3 && mudou(l, compra) ? ' class="sg-dif"' : ''}><td class="fw-semibold">${esc(l.produto)}</td><td>${esc(f)}</td>
+      <td class="text-end">${l.qtd_min ? fmt(l.qtd_min) : ''}</td><td class="text-end">${l.preco ? brl(l.preco) : '—'}</td>`;
+    PDVS.forEach(([c]) => {
+      const d = cel(l, compra === 3 ? 1 : compra, c);
+      if (compra === 3) { h += `<td class="sg-cel text-muted">${d.fora ? '' : ''}</td>`; return; }
+      const v = d.pedir == null ? d.sugerida : d.pedir;
+      h += d.fora ? `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" value="" disabled title="Fora do planograma deste PDV"></td>`
+        : `<td class="sg-cel"><small>${fmt(d.sugerida)}</small><input class="form-control form-control-sm sg-q" data-c="${c}" data-id="${l.id}" inputmode="decimal" value="${fmt(v)}"></td>`;
+    });
+    h += `<td class="sg-cel text-muted">${t.aj ? (t.aj > 0 ? '+' : '') + fmt(t.aj) : ''}</td>
+      <td class="text-end">${fmt(t.sug)}</td><td class="text-end fw-bold">${fmt(t.pedir)}</td><td class="text-end">${brl(t.pedir * (l.preco || 0))}</td></tr>`;
+  });
+  document.getElementById('corpo').innerHTML = h || `<tr><td colspan="${5 + PDVS.length + 3}" class="text-center text-muted p-3">Nada para mostrar.</td></tr>`;
+  const nomes = Object.keys(tf).sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  let totS = 0, totP = 0;
+  document.getElementById('forns').innerHTML = nomes.map(n => { totS += tf[n].sug; totP += tf[n].ped;
+    return `<tr><td>${esc(n)}</td><td class="text-end">${brl(tf[n].sug)}</td><td class="text-end fw-bold">${brl(tf[n].ped)}</td></tr>`; }).join('') +
+    `<tr class="table-light fw-bold"><td>TOTAL</td><td class="text-end">${brl(totS)}</td><td class="text-end">${brl(totP)}</td></tr>`;
+}
+document.getElementById('corpo').addEventListener('change', e => {
+  const i = e.target.closest('.sg-q'); if (!i || !i.dataset.id) return;
+  const l = L.find(x => x.id == i.dataset.id), d = cel(l, compra, i.dataset.c), v = num(i.value);
+  d.pedir = v == null ? null : Math.max(0, v);
+  fetch('{{ url_for("sg_pedir") }}', {method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({linha: l.id, compra, destino: i.dataset.c, valor: d.pedir})});
+  const y = document.querySelector('.table-responsive').scrollTop; desenha(); document.querySelector('.table-responsive').scrollTop = y;
+});
+document.getElementById('abas').addEventListener('click', e => { const a = e.target.closest('a'); if (!a) return; e.preventDefault();
+  document.querySelectorAll('#abas a').forEach(x => x.classList.toggle('active', x === a)); compra = +a.dataset.c; desenha(); });
+const sel = document.getElementById('fForn');
+[...new Set(L.map(l => l.fornecedor || '—'))].sort((a, b) => a.localeCompare(b, 'pt-BR')).forEach(f => sel.insertAdjacentHTML('beforeend', `<option>${esc(f)}</option>`));
+['fForn', 'fBusca', 'fDif'].forEach(id => document.getElementById(id).addEventListener('input', desenha));
+desenha();
+</script>
+{% endif %}
+{% endblock %}

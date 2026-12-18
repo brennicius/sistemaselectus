@@ -158,6 +158,9 @@
     <a href="{{ url_for('ep_lista') }}" class="{{ 'active' if 'ep_' in request.endpoint }}">
       <i class="bi bi-box-arrow-in-down"></i> Entrada Produtos
     </a>
+    <a href="{{ url_for('sg_tela') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('sg_') }}">
+      <i class="bi bi-lightbulb"></i> Sugestão de Compras
+    </a>
     <a href="{{ url_for('oc_lista') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('oc_') and request.endpoint != 'oc_divergencias' }}" style="justify-content:space-between">
       <span><i class="bi bi-cart3 me-2"></i>Pedidos de Compra</span>
       {% if n_oc_abertos > 0 %}<span class="badge bg-warning text-dark" title="Aguardando entrega">{{ n_oc_abertos }}</span>{% endif %}
