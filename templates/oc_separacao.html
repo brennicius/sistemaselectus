@@ -11,7 +11,7 @@
     </h1>
     <p class="mb-0">{% if ped.status == 'separado' %}Nota baixada 100%: última separação por {{ ped.separado_por }} em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}.
     {% else %}Em cada PDV: em cima, o <b>planejado</b> no pedido (não muda); embaixo, o que está sendo <b>enviado</b> (já vem igual ao planejado, mude se precisar).
-    Avaria e consumo interno também saem do Estoque Central. Marque o <b>✔</b> dos produtos que já separou e confirme; dá para separar uma parte agora e o resto depois.{% endif %}</p>
+    Marque o <b>✔ de cada PDV</b> já separado (ou o ✔ do produto, que marca todos). O PDV sem ✔ fica com a quantidade <b>reservada</b>, fora do saldo da Central, até você voltar e marcar. Avaria e consumo interno também saem da Central.{% endif %}</p>
   </div>
   <div class="d-flex gap-2">
     {% if n_saldo %}<a href="{{ url_for('oc_separacao_saldo', pid=ped.id) }}" class="btn btn-primary"><i class="bi bi-arrow-repeat me-1"></i>Nova separação do saldo ({{ n_saldo }})</a>{% endif %}
@@ -23,6 +23,10 @@
 {% if n_saldo %}
 <div class="alert alert-info py-2"><i class="bi bi-box-seam me-1"></i>
   {{ n_saldo }} produto(s) já separado(s) ainda têm saldo desta nota na Central. Use <b>Nova separação do saldo</b> para enviar mais para os PDVs.</div>
+{% endif %}
+{% if reservas %}
+<div class="alert alert-warning py-2"><i class="bi bi-bookmark-fill me-1"></i><b>Reservado, falta separar:</b>
+  {% for d, l in reservas.items() %}<div><b>{{ d }}</b>: {% for n, q in l %}{{ n }} <b>{{ fmt(q) }}</b>{{ ' · ' if not loop.last }}{% endfor %}</div>{% endfor %}</div>
 {% endif %}
 {% if ped.status != 'separado' and n_sep %}
 <div class="alert alert-warning py-2"><i class="bi bi-hourglass-split me-1"></i>
@@ -37,6 +41,14 @@
 #sep tr.feito td{background:#d1e7dd}
 #sep tr.feito input{background:transparent;border-color:transparent;font-weight:600}
 #sep .baixa{min-width:62px}
+#sep .pdv label{display:flex;align-items:center;justify-content:center;gap:4px;font-size:.75rem;margin-top:3px;cursor:pointer;color:#6c757d}
+#sep .pdv.zero label{visibility:hidden}
+#sep .pdv.marcado input.q{background:#d1e7dd;border-color:#198754;font-weight:600}
+#sep .pdv.marcado label{color:#146c43;font-weight:600}
+#sep .pdv.reserva input.q{background:#fff3cd;border-color:#ffc107;font-weight:700}
+#sep .pdv.reserva label{color:#7a4a00;font-weight:700}
+#sep .pdv .ja{font-size:.75rem;margin-top:3px;color:#146c43;font-weight:600}
+#sep .pdv.pronto input{background:#d1e7dd;border-color:transparent;font-weight:600}
 #sep thead th.bx{background:#7a4a00}
 </style>
 
@@ -74,7 +86,7 @@
 {% endif %}
 {% endif %}
 {% if log %}
-<div class="card shadow-sm mt-3" style="max-width:900px"><div class="card-header fw-bold"><i class="bi bi-arrow-repeat me-1"></i>Separações do saldo (depois da primeira)</div>
+<div class="card shadow-sm mt-3" style="max-width:900px"><div class="card-header fw-bold"><i class="bi bi-arrow-repeat me-1"></i>Separações seguintes (depois da primeira)</div>
 <div class="card-body p-0"><table class="table table-sm mb-0">
   <thead><tr><th>Quando</th><th>Produto</th><th>Destino</th><th class="text-end">Qtd.</th><th>Por</th></tr></thead>
   <tbody>{% for l in log %}<tr><td class="small text-nowrap">{{ l.em[8:10] }}/{{ l.em[5:7] }} {{ l.em[11:16] }}</td><td>{{ l.nome }}</td>
@@ -94,7 +106,8 @@
   <tbody>
   {% for it in itens %}
     {% set feito = it.sep_em is not none %}
-    <tr data-rec="{{ it.qtd_recebida or 0 }}" class="{{ 'feito' if feito }}">
+    {% set ini = it.iniciado and not feito %}
+    <tr data-rec="{{ it.qtd_recebida or 0 }}" data-ini="{{ 1 if ini else 0 }}" class="{{ 'feito' if feito }}">
       <td class="fw-semibold"><span class="nome">{{ it.nome }}</span> <span class="text-muted small fw-normal">{{ it.unidade or '' }}</span>
         {% if feito %}<div class="small text-success fw-normal"><i class="bi bi-check-circle-fill"></i> separado por {{ it.sep_por }} em {{ it.sep_em[8:10] }}/{{ it.sep_em[5:7] }} {{ it.sep_em[11:16] }}</div>
           {% if it.obs_baixa %}<div class="small text-muted fw-normal">{{ it.obs_baixa }}</div>{% endif %}
@@ -103,13 +116,17 @@
           <input name="obsb_{{ it.id }}" class="form-control form-control-sm mt-1 obsb d-none" placeholder="Motivo da avaria / consumo">
         {% endif %}</td>
       <td class="text-center">{% if feito %}<i class="bi bi-check-square-fill text-success fs-5"></i>
-        {% else %}<input type="checkbox" name="ok_{{ it.id }}" value="1" class="form-check-input ok" style="width:1.4em;height:1.4em" aria-label="{{ it.nome }} separado">{% endif %}</td>
+        {% else %}<input type="checkbox" name="ok_{{ it.id }}" value="1" class="form-check-input ok" style="width:1.4em;height:1.4em" title="Marca todos os PDVs deste produto" aria-label="{{ it.nome }} separado para todos os PDVs">{% endif %}</td>
       <td class="text-end">{{ fmt(it.qtd_recebida) }}</td>
       {% for d in pdvs %}
-      <td class="text-center">
+      {% set x = it.dist.get(d) or {} %}
+      {% set pronto = feito or x.get('sep_em') %}
+      <td class="text-center pdv {{ 'pronto' if pronto and it.sug[d] }}">
         <div class="plan" title="Planejado no pedido">{{ fmt(it.plan[d]) }}</div>
-        <input {% if not feito %}name="sep_{{ it.id }}_{{ d }}"{% else %}readonly tabindex="-1"{% endif %} class="form-control form-control-sm text-center q" style="min-width:60px" inputmode="decimal" onfocus="this.select()"
-               data-plan="{{ it.plan[d] }}" value="{{ fmt(it.sug[d]) }}" aria-label="{{ it.nome }} enviado para {{ d }}"></td>
+        <input {% if not pronto %}name="sep_{{ it.id }}_{{ d }}"{% else %}readonly tabindex="-1"{% endif %} class="form-control form-control-sm text-center q" style="min-width:60px" inputmode="decimal" onfocus="this.select()"
+               data-plan="{{ it.plan[d] }}" data-ini="{{ it.sug[d] }}" value="{{ fmt(it.sug[d]) }}" aria-label="{{ it.nome }} enviado para {{ d }}">
+        {% if not pronto %}<label><input type="checkbox" name="okp_{{ it.id }}_{{ d }}" value="1" class="form-check-input okp mt-0" aria-label="{{ it.nome }} separado para {{ d }}"><span class="st">separado</span></label>
+        {% elif x.get('sep_em') and not feito %}<div class="ja" title="Separado por {{ x.sep_por }}">✔ {{ x.sep_em[8:10] }}/{{ x.sep_em[5:7] }} {{ x.sep_em[11:16] }}</div>{% endif %}</td>
       {% endfor %}
       <td><input {% if not feito %}name="avaria_{{ it.id }}"{% else %}readonly tabindex="-1"{% endif %} class="form-control form-control-sm text-center bx-in baixa" inputmode="decimal" onfocus="this.select()"
                  value="{{ fmt(it.qtd_avaria) if it.qtd_avaria else '' }}" placeholder="0" aria-label="{{ it.nome }} avaria"></td>
@@ -126,9 +143,9 @@
     <label class="form-label fw-semibold" for="separado_por">Quem separou</label>
     <input type="text" id="separado_por" name="separado_por" class="form-control" required>
   </div>
-  <button class="btn btn-success"><i class="bi bi-truck me-1"></i>Confirmar produtos marcados</button>
+  <button class="btn btn-success"><i class="bi bi-truck me-1"></i>Confirmar separação</button>
   <a href="{{ url_for('oc_ver', pid=ped.id) }}" class="btn btn-outline-secondary">Voltar</a>
-  <span class="text-muted small ms-2">O que não for marcado continua pendente nesta nota.</span>
+  <span class="text-muted small ms-2">PDV sem ✔ num produto já começado fica reservado. Produto sem nenhum ✔ continua pendente.</span>
 </div></div>
 </form>
 <script>
@@ -141,23 +158,50 @@ function calc() {
     c.textContent = sob.toLocaleString('pt-BR');
     c.classList.toggle('text-danger', sob < 0);
     if (tr.classList.contains('feito')) return;
-    tr.querySelectorAll('.q').forEach(i => i.classList.toggle('mudou', Math.abs(num(i.value) - parseFloat(i.dataset.plan || 0)) > 0.005));
-    tr.classList.toggle('conferido', tr.querySelector('.ok').checked);
+    const ok = tr.querySelector('.ok'), cels = [...tr.querySelectorAll('.pdv')].filter(c => c.querySelector('.okp'));
+    const vivos = cels.filter(c => num(c.querySelector('.q').value) > 0);
+    cels.forEach(c => { if (!vivos.includes(c)) c.querySelector('.okp').checked = false; });
+    const comecou = tr.dataset.ini === '1' || vivos.some(c => c.querySelector('.okp').checked);
+    cels.forEach(c => {
+      const vivo = vivos.includes(c), m = vivo && c.querySelector('.okp').checked, i = c.querySelector('.q');
+      c.classList.toggle('zero', !vivo); c.classList.toggle('marcado', m);
+      c.classList.toggle('reserva', vivo && !m && comecou);
+      c.querySelector('.st').textContent = vivo && !m && comecou ? 'reservado' : 'separado';
+      i.classList.toggle('mudou', Math.abs(num(i.value) - parseFloat(i.dataset.plan || 0)) > 0.005);
+    });
+    if (vivos.length) ok.checked = vivos.every(c => c.querySelector('.okp').checked);
+    tr.classList.toggle('conferido', ok.checked);
     const temBaixa = [...tr.querySelectorAll('.bx-in')].some(i => num(i.value) > 0);
     tr.querySelector('.obsb').classList.toggle('d-none', !temBaixa);
   });
 }
 function confirmarSep() {
-  const marcados = [...document.querySelectorAll('#sep .ok:checked')].map(i => i.closest('tr'));
-  if (!marcados.length) { alert('Marque o ✔ dos produtos que já foram separados.'); return false; }
-  if (marcados.some(tr => tr.querySelector('.sobra').classList.contains('text-danger'))
-      && !confirm('Algum produto marcado está saindo mais do que chegou (Fica na Central negativo). Confirmar mesmo assim?')) return false;
-  const pend = document.querySelectorAll('#sep .ok:not(:checked)').length;
-  return confirm(`Confirmar ${marcados.length} produto(s) e tirar do Estoque Central?` +
-                 (pend ? `\n\n${pend} produto(s) continuam pendentes nesta nota.` : '\n\nCom isso a nota fica baixada 100%.'));
+  const linhas = [...document.querySelectorAll('#sep tbody tr:not(.feito)')];
+  const mudou = tr => [...tr.querySelectorAll('.pdv .okp')].some(k => { const i = k.closest('.pdv').querySelector('.q'); return Math.abs(num(i.value) - parseFloat(i.dataset.ini || 0)) > 0.005; })
+    || [...tr.querySelectorAll('.bx-in')].some(i => Math.abs(num(i.value) - num(i.defaultValue)) > 0.005);
+  const vao = linhas.filter(tr => tr.querySelector('.ok').checked || tr.querySelector('.okp:checked') || (tr.dataset.ini === '1' && mudou(tr)));
+  if (!vao.length) { alert('Marque o ✔ dos PDVs (ou do produto inteiro) que já foram separados.'); return false; }
+  if (vao.some(tr => tr.querySelector('.sobra').classList.contains('text-danger'))
+      && !confirm('Algum produto está saindo mais do que chegou (Fica na Central negativo). Confirmar mesmo assim?')) return false;
+  const res = {};
+  linhas.forEach(tr => tr.querySelectorAll('.pdv.reserva').forEach(c => {
+    const d = c.querySelector('.q').name.split('_').slice(2).join('_');
+    (res[d] = res[d] || []).push(`${tr.querySelector('.nome').textContent} ${c.querySelector('.q').value}`); }));
+  const txt = Object.entries(res).map(([d, l]) => `• ${d}: ${l.join(', ')}`).join('\n');
+  const pend = linhas.length - vao.length;
+  return confirm(`Confirmar a separação de ${vao.length} produto(s)?` +
+                 (txt ? `\n\nFica RESERVADO, para separar depois:\n${txt}` : '') +
+                 (pend ? `\n\n${pend} produto(s) sem nenhum ✔ continuam pendentes.` : '') +
+                 (!txt && !pend ? '\n\nCom isso a nota fica baixada 100%.' : ''));
 }
 document.querySelectorAll('#sep .q, #sep .bx-in').forEach(i => i.addEventListener('input', calc));
-document.querySelectorAll('#sep .ok').forEach(i => i.addEventListener('change', calc)); calc();
+document.querySelectorAll('#sep .okp').forEach(i => i.addEventListener('change', calc));
+document.querySelectorAll('#sep .ok').forEach(i => i.addEventListener('change', () => {
+  const tr = i.closest('tr'), v = i.checked;
+  tr.querySelectorAll('.okp').forEach(k => k.checked = v && num(k.closest('.pdv').querySelector('.q').value) > 0);
+  calc();
+}));
+calc();
 </script>
 {% endif %}
 {% endblock %}

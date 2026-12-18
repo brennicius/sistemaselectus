@@ -70,7 +70,7 @@
       </td>
       <td class="text-center">
         {% if p.status == 'aberto' %}<span class="badge bg-warning text-dark">Aguardando entrega</span>
-        {% elif p.status == 'recebido' and p.tipo != 'insumos' and p.n_sep %}<span class="badge bg-warning text-dark" title="Separação parcial">Separando {{ p.n_sep }}/{{ p.n_itens }} · pendente</span>
+        {% elif p.status == 'recebido' and p.tipo != 'insumos' and p.iniciado %}<span class="badge bg-warning text-dark" title="Separação parcial">Separando {{ p.n_sep }}/{{ p.n_itens }} · pendente</span>{% if p.reservas %}<div class="small text-warning-emphasis mt-1"><i class="bi bi-bookmark-fill"></i> Reservado: {{ p.reservas|join(', ') }}</div>{% endif %}
         {% elif p.status == 'recebido' and p.tipo != 'insumos' %}<span class="badge bg-info text-dark">Recebido · a separar</span>
         {% elif p.status == 'recebido' %}<span class="badge bg-info text-dark">Recebido</span>
         {% else %}<span class="badge bg-success">Baixado 100%</span>{% endif %}
@@ -81,9 +81,9 @@
         {% if p.status == 'aberto' %}
         <a href="{{ url_for('oc_conferir', pid=p.id) }}" class="btn btn-sm btn-primary">Conferir entrega</a>
         {% elif p.status == 'recebido' and p.tipo != 'insumos' %}
-        <a href="{{ url_for('oc_separacao', pid=p.id) }}" class="btn btn-sm btn-success">{{ 'Continuar separação' if p.n_sep else 'Separar por PDV' }}</a>
+        <a href="{{ url_for('oc_separacao', pid=p.id) }}" class="btn btn-sm btn-success">{{ 'Continuar separação' if p.iniciado else 'Separar por PDV' }}</a>
         {% endif %}
-        {% if p.status == 'recebido' and not p.n_sep %}
+        {% if p.status == 'recebido' and not p.iniciado %}
         <form method="post" action="{{ url_for('oc_desfazer_recebimento', pid=p.id) }}" class="d-inline" onsubmit="return pedirDesfazer(this, {{ p.id }})">
           <input type="hidden" name="por"><input type="hidden" name="motivo">
           <button class="btn btn-sm btn-outline-warning" title="Desfazer recebimento (não recebeu de verdade)"><i class="bi bi-arrow-counterclockwise"></i></button>
