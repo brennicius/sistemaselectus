@@ -95,7 +95,10 @@ function desenha() {
       <td class="text-end">${l.qtd_min ? fmt(l.qtd_min) : ''}</td><td class="text-end">${l.preco ? brl(l.preco) : '—'}</td>`;
     PDVS.forEach(([c]) => {
       const d = cel(l, compra === 3 ? 1 : compra, c);
-      if (compra === 3) { h += `<td class="sg-cel text-muted">${d.fora ? '' : ''}</td>`; return; }
+      if (compra === 3) {
+        if (d.fora) { h += `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" disabled></td>`; return; }
+        const p = Math.max(0, d.sugerida - pedirPdv(l, 1, c));
+        h += `<td class="sg-cel ${p > 0 ? 'fw-bold text-danger' : 'text-muted'}">${p > 0 ? fmt(p) : ''}</td>`; return; }
       const v = d.pedir == null ? d.sugerida : d.pedir;
       h += d.fora ? `<td class="sg-cel sg-fora"><input class="form-control form-control-sm sg-q" value="" disabled title="Fora do planograma deste PDV"></td>`
         : `<td class="sg-cel"><small>${fmt(d.sugerida)}</small><input class="form-control form-control-sm sg-q" data-c="${c}" data-id="${l.id}" inputmode="decimal" value="${fmt(v)}"></td>`;
@@ -103,7 +106,8 @@ function desenha() {
     h += `<td class="sg-cel text-muted">${t.aj ? (t.aj > 0 ? '+' : '') + fmt(t.aj) : ''}</td>
       <td class="text-end">${fmt(t.sug)}</td><td class="text-end fw-bold">${fmt(t.pedir)}</td><td class="text-end">${brl(t.pedir * (l.preco || 0))}</td></tr>`;
   });
-  document.getElementById('corpo').innerHTML = h || `<tr><td colspan="${5 + PDVS.length + 3}" class="text-center text-muted p-3">Nada para mostrar.</td></tr>`;
+  const vazio = compra === 3 ? 'Nada pendente: tudo o que foi sugerido na Compra 1 está sendo pedido. Se você pedir menos que a sugestão na Compra 1, a diferença aparece aqui.' : 'Nada para mostrar.';
+  document.getElementById('corpo').innerHTML = h || `<tr><td colspan="${5 + PDVS.length + 3}" class="text-center text-muted p-3">${vazio}</td></tr>`;
   const nomes = Object.keys(tf).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   let totS = 0, totP = 0;
   document.getElementById('forns').innerHTML = nomes.map(n => { totS += tf[n].sug; totP += tf[n].ped;
