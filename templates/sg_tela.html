@@ -30,6 +30,7 @@
   {% endif %}
 </div>
 {% if rod %}
+<div id="avisoCam" class="alert alert-info py-2 small mb-2" style="display:none"></div>
 <ul class="nav nav-pills mb-2" id="abas">
   <li class="nav-item"><a class="nav-link active" href="#" data-c="1">Compra 1 · quinta</a></li>
   <li class="nav-item"><a class="nav-link" href="#" data-c="2">Compra 2 · próx. seg/ter</a></li>
@@ -50,7 +51,7 @@
         <th>Produto</th><th>Fornecedor</th><th class="text-end" title="Quantidade mínima de compra">Mín.</th><th class="text-end">Unit.</th>
         {% for c, nome in PDVS %}<th class="text-center">{{ nome }}</th>{% endfor %}
         <th class="text-center" title="Ajuste do estoque da Central (desejado menos o que já há) e do arredondamento">Central</th>
-        <th class="text-end">Sugerido</th><th class="text-end">A pedir</th><th class="text-end">Valor (R$)</th>
+        <th class="text-end">Sugerido</th><th class="text-end">A pedir</th><th class="text-end">Valor (R$)</th><th class="text-end" title="Já pedido e ainda não recebido: já está abatido da sugestão">Já pedido</th>
       </tr></thead>
       <tbody id="corpo"></tbody>
     </table></div></div>
@@ -70,6 +71,22 @@ const brl = v => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?
 const fmt = v => String(Math.round(v * 100) / 100).replace('.', ',');
 const num = s => { const v = parseFloat(String(s || '').replace(',', '.')); return isNaN(v) ? null : v; };
 const esc = t => String(t == null ? '' : t).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+// Abate o que já foi pedido e está a caminho: primeiro a Compra 1, o que sobrar abate a Compra 2
+L.forEach(l => {
+  const cam = l.cam; l.cam_total = cam ? cam.total : 0; l.c1_orig = l.c1_total; l.c2_orig = l.c2_total;
+  if (!cam || !cam.total) return;
+  let s1 = 0, s2 = 0;
+  PDVS.forEach(([c]) => {
+    const d1 = l.dest[1][c], d2 = l.dest[2][c], r = (cam.dest[c] || 0);
+    if (!d1 || !d2 || d1.fora) return;
+    const liq1 = Math.max(0, d1.sugerida - r), resto = Math.max(0, r - d1.sugerida);
+    d1.sug_orig = d1.sugerida; d2.sug_orig = d2.sugerida;
+    d1.sugerida = liq1; d2.sugerida = Math.max(0, d2.sugerida - resto); s1 += d1.sugerida; s2 += d2.sugerida;
+  });
+  const t1 = Math.max(0, l.c1_total - cam.total), rest = Math.max(0, cam.total - l.c1_total);
+  l.c1_total = t1; l.c2_total = Math.max(0, l.c2_total - rest);
+  l.aj1 = l.c1_total - s1; l.aj2 = l.c2_total - s2;
+});
 let compra = 1;
 const arred = (q, m) => q <= 0 ? 0 : (m ? Math.ceil(q / m - 1e-9) * m : Math.ceil(q - 1e-9));
 function cel(l, n, c) { return (l.dest[n] || {})[c] || {sugerida: 0, fora: 0, pedir: null}; }
@@ -82,6 +99,12 @@ function totais(l, n) {
 }
 function pendente(l) { const t = totais(l, 1); return Math.max(0, t.sug - t.pedir); }
 function mudou(l, n) { return PDVS.some(([c]) => { const d = cel(l, n, c); return d.pedir != null && Math.abs(d.pedir - d.sugerida) > 1e-9; }); }
+function celCam(l) {
+  if (!l.cam_total) return '<td></td>';
+  const ped = l.cam.pedidos.map(p => '#' + p[0] + ' ' + p[1]).join(', ');
+  const por = Object.entries(l.cam.dest).map(([c, q]) => c + ' ' + fmt(q)).join(' · ');
+  return `<td class="text-end sg-cam" title="${esc(ped + (por ? ' | ' + por : ''))}"><span class="badge bg-info text-dark">${fmt(l.cam_total)} a caminho</span></td>`;
+}
 function desenha() {
   const forn = document.getElementById('fForn').value, q = document.getElementById('fBusca').value.toLowerCase(), so = document.getElementById('fDif').checked;
   document.getElementById('tituloC').textContent = compra === 3 ? 'Compra 3' : 'Compra ' + compra;
@@ -89,7 +112,8 @@ function desenha() {
   const head = document.querySelector('#sg thead tr');
   L.forEach(l => {
     const t = compra === 3 ? {sug: pendente(l), pedir: pendente(l), aj: 0} : totais(l, compra);
-    if (compra !== 3 && t.sug <= 0 && t.pedir <= 0) return;
+    const jaPedido = l.cam_total > 0 && (l['c' + (compra === 3 ? 1 : compra) + '_orig'] || 0) > 0;
+    if (compra !== 3 && t.sug <= 0 && t.pedir <= 0 && !jaPedido) return;
     if (compra === 3 && t.sug <= 0) return;
     const f = l.fornecedor || '—';
     tf[f] = tf[f] || {sug: 0, ped: 0};
@@ -110,15 +134,15 @@ function desenha() {
         : `<td class="sg-cel"><small>${fmt(d.sugerida)}</small><input class="form-control form-control-sm sg-q" data-c="${c}" data-id="${l.id}" inputmode="decimal" value="${fmt(v)}"></td>`;
     });
     g.h += `<td class="sg-cel text-muted">${t.aj ? (t.aj > 0 ? '+' : '') + fmt(t.aj) : ''}</td>
-      <td class="text-end">${fmt(t.sug)}</td><td class="text-end fw-bold">${fmt(t.pedir)}</td><td class="text-end">${brl(t.pedir * (l.preco || 0))}</td></tr>`;
+      <td class="text-end">${fmt(t.sug)}</td><td class="text-end fw-bold">${fmt(t.pedir)}</td><td class="text-end">${brl(t.pedir * (l.preco || 0))}</td>${celCam(l)}</tr>`;
   });
   const colapsadas = window.__col || (window.__col = new Set());
   grupos.forEach(g2 => { const f2 = colapsadas.has(g2.nome);
-    h += `<tr class="sg-cat${f2 ? ' fechada' : ''}" data-grupo="${esc(g2.nome)}"><td colspan="${5 + PDVS.length + 3}"><span class="sg-seta">▾</span>${esc(g2.nome)}<small>${g2.n} produto${g2.n > 1 ? 's' : ''} · ${brl(g2.valor)}</small></td></tr>`;
+    h += `<tr class="sg-cat${f2 ? ' fechada' : ''}" data-grupo="${esc(g2.nome)}"><td colspan="${5 + PDVS.length + 4}"><span class="sg-seta">▾</span>${esc(g2.nome)}<small>${g2.n} produto${g2.n > 1 ? 's' : ''} · ${brl(g2.valor)}</small></td></tr>`;
     if (!f2) h += g2.h; });
   window.__grupos = grupos.map(x => x.nome);
   const vazio = compra === 3 ? 'Nada pendente: tudo o que foi sugerido na Compra 1 está sendo pedido. Se você pedir menos que a sugestão na Compra 1, a diferença aparece aqui.' : 'Nada para mostrar.';
-  document.getElementById('corpo').innerHTML = h || `<tr><td colspan="${5 + PDVS.length + 3}" class="text-center text-muted p-3">${vazio}</td></tr>`;
+  document.getElementById('corpo').innerHTML = h || `<tr><td colspan="${5 + PDVS.length + 4}" class="text-center text-muted p-3">${vazio}</td></tr>`;
   const nomes = Object.keys(tf).sort((a, b) => a.localeCompare(b, 'pt-BR'));
   let totS = 0, totP = 0;
   document.getElementById('forns').innerHTML = nomes.map(n => { totS += tf[n].sug; totP += tf[n].ped;
@@ -144,6 +168,12 @@ document.getElementById('abas').addEventListener('click', e => { const a = e.tar
 const sel = document.getElementById('fForn');
 [...new Set(L.map(l => l.fornecedor || '—'))].sort((a, b) => a.localeCompare(b, 'pt-BR')).forEach(f => sel.insertAdjacentHTML('beforeend', `<option>${esc(f)}</option>`));
 ['fForn', 'fBusca', 'fDif'].forEach(id => document.getElementById(id).addEventListener('input', desenha));
+(function () {
+  const com = L.filter(l => l.cam_total > 0); if (!com.length) return;
+  const ped = new Set(); com.forEach(l => l.cam.pedidos.forEach(p => ped.add('#' + p[0] + ' ' + p[1])));
+  const a = document.getElementById('avisoCam'); a.style.display = '';
+  a.innerHTML = '<b>Já pedido e a caminho:</b> ' + com.length + ' produto(s) nos pedidos ' + [...ped].join(', ') + '. As quantidades já estão descontadas da sugestão (primeiro da Compra 1, o que sobra da Compra 2).';
+})();
 desenha();
 </script>
 {% endif %}

@@ -1,5 +1,5 @@
 """Sugestão de compras (P75) no sistema: rodadas enviadas após o tipo 2, caixa de pedido por PDV, Compra 1/2/3."""
-import math
+import math, re, unicodedata
 from datetime import datetime
 from flask import render_template, request, redirect, url_for, flash, jsonify
 
@@ -27,6 +27,37 @@ def init_tables(db):
     db.commit()
 
 
+# nome do destino nos pedidos -> código das colunas da P75
+DEST_COD = {'Portugues': 'H.Port', 'Amaro': 'S.Amaro', 'Izabel': 'Izabel', 'Amaro 2': 'Amaro2', 'Agnus': 'Agnus',
+            'Aeroporto': 'Aeroporto', 'Hosp. Bahia': 'Hosp. Bahia', 'Bahia Concierge': 'Bahia Concierge', 'Central': 'Central'}
+
+
+def _chave(t):
+    t = unicodedata.normalize('NFD', str(t or ''))
+    t = ''.join(c for c in t if unicodedata.category(c) != 'Mn').upper()
+    return re.sub(r'\s+', ' ', t).strip()
+
+
+def _a_caminho(db):
+    """Pedidos de revenda ABERTOS (enviados, ainda não recebidos): chave do produto -> total, por destino e nº dos pedidos."""
+    out = {}
+    pedidos = {}
+    for it in db.execute('''SELECT i.id, i.nome, i.qtd_pedida, p.id AS pid, p.fornecedor
+                            FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
+                            WHERE p.status='aberto' AND p.tipo='revenda' ''').fetchall():
+        o = out.setdefault(_chave(it['nome']), {'total': 0.0, 'dest': {}, 'pedidos': []})
+        q = _n(it['qtd_pedida'])
+        o['total'] += q
+        if it['pid'] not in [x[0] for x in o['pedidos']]:
+            o['pedidos'].append((it['pid'], it['fornecedor']))
+        dist = db.execute('SELECT destino, qtd_pedida FROM oc_distrib WHERE item_id=?', (it['id'],)).fetchall()
+        for d in dist:
+            cod = DEST_COD.get(d['destino'])
+            if cod and _n(d['qtd_pedida']):
+                o['dest'][cod] = o['dest'].get(cod, 0.0) + _n(d['qtd_pedida'])
+    return out
+
+
 def _n(x):
     try:
         return float(x)
@@ -42,12 +73,18 @@ def register(app, get_db):
         rodadas = [dict(r) for r in db.execute('SELECT * FROM sg_rodadas ORDER BY id DESC LIMIT 20')]
         rod = next((r for r in rodadas if r['id'] == rid), rodadas[0] if rodadas else None)
         linhas = []
+        caminho = {}
+        try:
+            caminho = _a_caminho(db)
+        except Exception:
+            caminho = {}
         if rod:
             dest = {}
             for d in db.execute('''SELECT d.* FROM sg_dest d JOIN sg_linhas l ON l.id=d.linha_id WHERE l.rodada_id=?''', (rod['id'],)):
                 dest.setdefault(d['linha_id'], {}).setdefault(d['compra'], {})[d['destino']] = dict(d)
             for l in db.execute('SELECT * FROM sg_linhas WHERE rodada_id=? ORDER BY ordem', (rod['id'],)):
                 x = dict(l); x['dest'] = dest.get(l['id'], {})
+                x['cam'] = caminho.get(_chave(l['produto']))
                 linhas.append(x)
         db.close()
         return render_template('sg_tela.html', rod=rod, rodadas=rodadas, linhas=linhas, PDVS=PDVS, COMPRAS=COMPRAS)
