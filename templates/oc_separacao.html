@@ -1,11 +1,11 @@
 {% extends "base.html" %}
-{% block title %}Separação · pedido #{{ ped.id }}{% endblock %}
+{% block title %}Separação · {% if conjunta %}{{ conjunta|length }} notas juntas{% else %}pedido #{{ ped.id }}{% endif %}{% endblock %}
 {% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
 {% block content %}
 {% set n_tot = itens|length %}
 <div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
   <div>
-    <h1><i class="bi bi-boxes me-2"></i>Separação por PDV · pedido #{{ ped.id }} · {{ ped.fornecedor }}
+    <h1><i class="bi bi-boxes me-2"></i>Separação por PDV · {% if conjunta %}{{ conjunta|length }} notas juntas{% else %}pedido #{{ ped.id }}{% endif %} · {{ ped.fornecedor }}
       {% if ped.status == 'separado' %}<span class="badge bg-success fs-6 align-middle">Baixado 100%</span>
       {% else %}<span class="badge {{ 'bg-warning text-dark' if n_sep else 'bg-secondary' }} fs-6 align-middle">{{ n_sep }} de {{ n_tot }} separados</span>{% endif %}
     </h1>
@@ -24,13 +24,18 @@
 <div class="alert alert-info py-2"><i class="bi bi-box-seam me-1"></i>
   {{ n_saldo }} produto(s) já separado(s) ainda têm saldo desta nota na Central. Use <b>Nova separação do saldo</b> para enviar mais para os PDVs.</div>
 {% endif %}
+{% if conjunta %}
+<div class="alert alert-info py-2"><i class="bi bi-files me-1"></i><b>Notas juntas:</b>
+  {% for n in conjunta %}<a href="{{ url_for('oc_separacao', pid=n.id) }}" class="alert-link">#{{ n.id }}{% if n.nf_numero %} (NF {{ n.nf_numero }}){% endif %}</a>{% if n.status == 'separado' %} ✔ 100%{% endif %}{{ ' · ' if not loop.last }}{% endfor %}.
+  Produto igual aparece uma vez só, com as quantidades somadas. O sistema divide a baixa entre as notas.</div>
+{% endif %}
 {% if reservas %}
 <div class="alert alert-warning py-2"><i class="bi bi-bookmark-fill me-1"></i><b>Reservado, falta separar:</b>
   {% for d, l in reservas.items() %}<div><b>{{ d }}</b>: {% for n, q in l %}{{ n }} <b>{{ fmt(q) }}</b>{{ ' · ' if not loop.last }}{% endfor %}</div>{% endfor %}</div>
 {% endif %}
 {% if ped.status != 'separado' and n_sep %}
 <div class="alert alert-warning py-2"><i class="bi bi-hourglass-split me-1"></i>
-  Separação parcial: faltam <b>{{ n_tot - n_sep }}</b> produto(s) desta nota.</div>
+  Separação parcial: faltam <b>{{ n_tot - n_sep }}</b> produto(s) {{ "destas notas" if conjunta else "desta nota" }}.</div>
 {% endif %}
 
 <style>
@@ -107,8 +112,10 @@
   {% for it in itens %}
     {% set feito = it.sep_em is not none %}
     {% set ini = it.iniciado and not feito %}
-    <tr data-rec="{{ it.qtd_recebida or 0 }}" data-ini="{{ 1 if ini else 0 }}" class="{{ 'feito' if feito }}">
+    <tr data-rec="{{ (it.base if conjunta else it.qtd_recebida) or 0 }}" data-ini="{{ 1 if ini else 0 }}" class="{{ 'feito' if feito }}">
       <td class="fw-semibold"><span class="nome">{{ it.nome }}</span> <span class="text-muted small fw-normal">{{ it.unidade or '' }}</span>
+        {% if conjunta and it.partes|length > 1 %}<div class="small text-muted fw-normal"><i class="bi bi-files"></i> {% for n, nf, q in it.partes %}#{{ n }}: {{ fmt(q) }}{{ ' + ' if not loop.last }}{% endfor %}</div>{% endif %}
+        {% if conjunta and not feito %}<input type="hidden" name="assin_{{ it.id }}" value="{{ it.assin }}">{% endif %}
         {% if feito %}<div class="small text-success fw-normal"><i class="bi bi-check-circle-fill"></i> separado por {{ it.sep_por }} em {{ it.sep_em[8:10] }}/{{ it.sep_em[5:7] }} {{ it.sep_em[11:16] }}</div>
           {% if it.obs_baixa %}<div class="small text-muted fw-normal">{{ it.obs_baixa }}</div>{% endif %}
         {% else %}
@@ -126,7 +133,8 @@
         <input {% if not pronto %}name="sep_{{ it.id }}_{{ d }}"{% else %}readonly tabindex="-1"{% endif %} class="form-control form-control-sm text-center q" style="min-width:60px" inputmode="decimal" onfocus="this.select()"
                data-plan="{{ it.plan[d] }}" data-ini="{{ it.sug[d] }}" value="{{ fmt(it.sug[d]) }}" aria-label="{{ it.nome }} enviado para {{ d }}">
         {% if not pronto %}<label><input type="checkbox" name="okp_{{ it.id }}_{{ d }}" value="1" class="form-check-input okp mt-0" aria-label="{{ it.nome }} separado para {{ d }}"><span class="st">separado</span></label>
-        {% elif x.get('sep_em') and not feito %}<div class="ja" title="Separado por {{ x.sep_por }}">✔ {{ x.sep_em[8:10] }}/{{ x.sep_em[5:7] }} {{ x.sep_em[11:16] }}</div>{% endif %}</td>
+        {% elif x.get('sep_em') and not feito %}<div class="ja" title="Separado por {{ x.sep_por }}">✔ {{ x.sep_em[8:10] }}/{{ x.sep_em[5:7] }} {{ x.sep_em[11:16] }}</div>{% endif %}
+        {% if conjunta and it.ja.get(d) %}<div class="ja">✔ já foram {{ fmt(it.ja[d]) }}</div>{% endif %}</td>
       {% endfor %}
       <td><input {% if not feito %}name="avaria_{{ it.id }}"{% else %}readonly tabindex="-1"{% endif %} class="form-control form-control-sm text-center bx-in baixa" inputmode="decimal" onfocus="this.select()"
                  value="{{ fmt(it.qtd_avaria) if it.qtd_avaria else '' }}" placeholder="0" aria-label="{{ it.nome }} avaria"></td>
@@ -144,7 +152,7 @@
     <input type="text" id="separado_por" name="separado_por" class="form-control" required>
   </div>
   <button class="btn btn-success"><i class="bi bi-truck me-1"></i>Confirmar separação</button>
-  <a href="{{ url_for('oc_ver', pid=ped.id) }}" class="btn btn-outline-secondary">Voltar</a>
+  <a href="{{ url_for('oc_lista') if conjunta else url_for('oc_ver', pid=ped.id) }}" class="btn btn-outline-secondary">Voltar</a>
   <span class="text-muted small ms-2">PDV sem ✔ num produto já começado fica reservado. Produto sem nenhum ✔ continua pendente.</span>
 </div></div>
 </form>
@@ -192,7 +200,7 @@ function confirmarSep() {
   return confirm(`Confirmar a separação de ${vao.length} produto(s)?` +
                  (txt ? `\n\nFica RESERVADO, para separar depois:\n${txt}` : '') +
                  (pend ? `\n\n${pend} produto(s) sem nenhum ✔ continuam pendentes.` : '') +
-                 (!txt && !pend ? '\n\nCom isso a nota fica baixada 100%.' : ''));
+                 (!txt && !pend ? '\n\nCom isso {{ 'as notas ficam baixadas' if conjunta else 'a nota fica baixada' }} 100%.' : ''));
 }
 document.querySelectorAll('#sep .q, #sep .bx-in').forEach(i => i.addEventListener('input', calc));
 document.querySelectorAll('#sep .okp').forEach(i => i.addEventListener('change', calc));

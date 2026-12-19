@@ -48,16 +48,22 @@
 {% if not pedidos %}
 <div class="alert alert-info">{% if tipo or status or fornecedor or de or ate %}Nenhum pedido com esses filtros.{% else %}Nenhum pedido ainda. Use os botões acima para lançar o primeiro.{% endif %}</div>
 {% else %}
+<div id="juntar" class="alert alert-success py-2 d-none align-items-center gap-2 flex-wrap" style="position:sticky;top:0;z-index:6">
+  <span id="juntar-txt"></span>
+  <a id="juntar-ir" class="btn btn-sm btn-success"><i class="bi bi-files me-1"></i>Separar juntas</a>
+  <button type="button" id="juntar-limpar" class="btn btn-sm btn-link">Limpar</button>
+</div>
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
 <table class="table table-hover mb-0 align-middle">
   <thead class="table-dark"><tr>
-    <th>#</th><th>Tipo</th><th>Fornecedor</th><th class="text-center">Data do pedido</th><th class="text-center">Itens</th>
+    <th title="Marque para separar várias notas juntas"><i class="bi bi-files"></i></th><th>#</th><th>Tipo</th><th>Fornecedor</th><th class="text-center">Data do pedido</th><th class="text-center">Itens</th>
     <th class="text-end">Total do pedido</th><th class="text-center">Chegada prevista</th>
     <th class="text-center">Status</th><th></th>
   </tr></thead>
   <tbody>
   {% for p in pedidos %}
     <tr>
+      <td>{% if p.status == 'recebido' and p.tipo != 'insumos' %}<input type="checkbox" class="form-check-input juntar" value="{{ p.id }}" data-tipo="{{ p.tipo }}" title="Juntar com outras notas para separar" aria-label="Juntar pedido #{{ p.id }}">{% endif %}</td>
       <td class="text-muted">{{ p.id }}</td>
       <td><span class="badge {{ {'insumos':'bg-primary','revenda':'bg-success','cafe':'bg-warning text-dark'}[p.tipo] }}">{{ {'insumos':'Insumos','revenda':'Revenda','cafe':'Café'}[p.tipo] }}</span></td>
       <td class="fw-semibold">{{ p.fornecedor }}{% if p.nf_numero %}<div class="small text-muted fw-normal">NF {{ p.nf_numero }}</div>{% endif %}</td>
@@ -102,6 +108,19 @@
 </div></div></div>
 {% endif %}
 <script>
+function juntarNotas() {
+  const cx = [...document.querySelectorAll('.juntar')], m = cx.filter(c => c.checked), barra = document.getElementById('juntar');
+  if (!barra) return;
+  cx.forEach(c => c.disabled = m.length > 0 && c.dataset.tipo !== m[0].dataset.tipo);   // só notas do mesmo tipo
+  barra.classList.toggle('d-none', !m.length); barra.classList.toggle('d-flex', !!m.length);
+  document.getElementById('juntar-txt').innerHTML = m.length < 2 ? 'Marque mais uma nota para separar junto.' : `<b>${m.length} notas</b> marcadas (${m.map(c => '#' + c.value).join(', ')})`;
+  const ir = document.getElementById('juntar-ir');
+  ir.classList.toggle('disabled', m.length < 2);
+  ir.href = "{{ url_for('oc_separacao_conjunta') }}?ids=" + m.map(c => c.value).join(',');
+}
+document.querySelectorAll('.juntar').forEach(c => c.addEventListener('change', juntarNotas));
+document.getElementById('juntar-limpar')?.addEventListener('click', () => { document.querySelectorAll('.juntar').forEach(c => c.checked = false); juntarNotas(); });
+juntarNotas();
 function pedirDesfazer(f, id) {
   if (!confirm(`Desfazer o recebimento do pedido #${id}?\n\nA entrada sai do estoque e o pedido volta para "Aguardando entrega".`)) return false;
   const quem = (prompt('Quem está desfazendo o recebimento?') || '').trim();

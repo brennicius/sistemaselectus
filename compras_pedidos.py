@@ -426,6 +426,159 @@ def _carregar(db, pid):
     return ped, itens
 
 
+def _planejar(it, pdvs):
+    """plan = o que foi pedido para cada PDV (sem divisão = 0); sug = valor inicial do campo editável."""
+    it['sug'], it['plan'] = {}, {}
+    for d in pdvs:
+        dist = it['dist'].get(d)
+        it['plan'][d] = (dist['qtd_pedida'] or 0) if dist else 0
+        # começa com o planejado (o "Fica na Central" fica vermelho se passar do que chegou)
+        if dist and dist['qtd_separada'] is not None:
+            it['sug'][d] = dist['qtd_separada']
+        elif dist and dist['qtd_reservada'] is not None:
+            it['sug'][d] = dist['qtd_reservada']
+        elif it['iniciado']:
+            it['sug'][d] = 0
+        else:
+            it['sug'][d] = it['plan'][d]
+
+
+def _separar_item(db, ped, it, qs, agora_ok, avaria, consumo, obs, quem, agora):
+    """Grava a separação de um produto de uma nota. qs = quantidade por PDV ainda não separado;
+    agora_ok = PDVs marcados com ✔ (os outros com quantidade ficam reservados). Devolve os textos das reservas."""
+    iid, reservados = it['id'], []
+    rodada = db.execute('SELECT COALESCE(MAX(rodada),0)+1 FROM oc_sep_log WHERE item_id=?', (iid,)).fetchone()[0]
+    ins = _cafe_ins(it['ref_id']) if ped['tipo'] == 'cafe' else None
+
+    def _cafe_mov(origem, local, q):
+        if ins and abs(q) > TOL:
+            db.execute("""INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
+                          VALUES (?,?,?,?,?,?)""",
+                       (agora[:10], origem, local, ins['nome'], round(q * ins['tam_kg'], 4), _obs_cafe(ped['id'], True)))
+    falta, saida = 0, it['enviado'] + avaria + consumo
+    for d, q in qs.items():
+        dist = it['dist'].get(d)
+        antes = (dist or {}).get('qtd_reservada') or 0
+        sep = d in agora_ok
+        if not dist:
+            if q <= TOL:
+                continue
+            did = db.execute('INSERT INTO oc_distrib (item_id, destino, qtd_pedida) VALUES (?,?,0)', (iid, d)).lastrowid
+        else:
+            did = dist['id']
+        if sep:
+            db.execute('UPDATE oc_distrib SET qtd_separada=?, qtd_reservada=NULL, sep_em=?, sep_por=? WHERE id=?',
+                       (q, agora, quem, did))
+            db.execute("""INSERT INTO oc_sep_log (pedido_id, item_id, rodada, destino, qtd, por, em, obs)
+                          VALUES (?,?,?,?,?,?,?,NULL)""", (ped['id'], iid, rodada, d, q, quem, agora))
+            _cafe_mov('Reserva', 'Central', antes)      # devolve a reserva e registra o envio
+            _cafe_mov('Central', d, q)
+        else:
+            # não marcado: fica reservado para este PDV, fora do saldo livre da Central
+            db.execute('UPDATE oc_distrib SET qtd_reservada=? WHERE id=?', (q, did))
+            _cafe_mov('Reserva', 'Central', antes - q)
+            if q > TOL:
+                falta += 1
+                reservados.append(f'{it["nome"]}: {q:g} para {d}')
+        saida += q
+    obs = obs or it['obs_baixa']
+    for d, q in (('Avaria', avaria - (it['qtd_avaria'] or 0)), ('Consumo interno', consumo - (it['qtd_consumo'] or 0))):
+        if abs(q) > TOL:
+            db.execute("""INSERT INTO oc_sep_log (pedido_id, item_id, rodada, destino, qtd, por, em, obs)
+                          VALUES (?,?,?,?,?,?,?,?)""", (ped['id'], iid, rodada, d, q, quem, agora, obs))
+            _cafe_mov('Avaria/consumo', 'Central', -q)
+    if ped['tipo'] == 'revenda' and it['ref_id'] and abs(saida - it['saida']) > TOL:
+        db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
+                   (saida - it['saida'], it['ref_id']))
+    db.execute('UPDATE oc_itens SET qtd_avaria=?, qtd_consumo=?, obs_baixa=? WHERE id=?',
+               (avaria or None, consumo or None, obs, iid))
+    if not falta:
+        db.execute('UPDATE oc_itens SET sep_em=?, sep_por=? WHERE id=?', (agora, quem, iid))
+    return reservados
+
+
+def _grupos_conjunta(notas, pdvs):
+    """Junta os produtos iguais de várias notas. notas = [(ped, itens)]."""
+    grupos = {}
+    for ped, itens in notas:
+        for it in itens:
+            _planejar(it, pdvs)
+            it['ped'] = ped
+            grupos.setdefault(it['ref_id'] or (it['nome'] or '').strip().upper(), []).append(it)
+    out = []
+    for its in grupos.values():
+        abertos = [i for i in its if not i['sep_em']]
+        feitos = [i for i in its if i['sep_em']]
+        ja = lambda i, d: i['sep_em'] or (i['dist'].get(d) or {}).get('sep_em')
+        ult = max(feitos, key=lambda i: i['sep_em']) if feitos else its[0]
+        g = {'id': its[0]['id'], 'nome': its[0]['nome'], 'unidade': its[0]['unidade'], 'its': its, 'abertos': abertos,
+             'qtd_recebida': sum(i['qtd_recebida'] or 0 for i in its),
+             'a_dividir': sum(i['a_dividir'] for i in abertos if i['a_dividir'] > TOL),
+             'iniciado': any(i['iniciado'] for i in its),
+             'sep_em': None if abertos else ult['sep_em'], 'sep_por': ult['sep_por'],
+             'obs_baixa': next((i['obs_baixa'] for i in its if i['obs_baixa']), None),
+             'plan': {}, 'sug': {}, 'dist': {}, 'ja': {},
+             'partes': [(i['ped']['id'], i['ped']['nf_numero'], i['qtd_recebida'] or 0) for i in its]}
+        so = abertos or its
+        g['qtd_avaria'] = sum(i['qtd_avaria'] or 0 for i in so)
+        g['qtd_consumo'] = sum(i['qtd_consumo'] or 0 for i in so)
+        fora = sum((i['qtd_avaria'] or 0) + (i['qtd_consumo'] or 0) for i in its) - g['qtd_avaria'] - g['qtd_consumo']
+        for d in pdvs:
+            g['plan'][d] = sum(i['plan'][d] for i in its)
+            enviado = sum(i['sug'][d] for i in its if ja(i, d))
+            falta = sum(i['sug'][d] for i in abertos if not ja(i, d))
+            livre = any(not ja(i, d) for i in abertos)
+            if not livre or (enviado > TOL and falta <= TOL):      # este PDV já recebeu tudo
+                datas = [i['dist'][d] for i in its if (i['dist'].get(d) or {}).get('sep_em')]
+                x = max(datas, key=lambda r: r['sep_em']) if datas else {}
+                g['sug'][d] = enviado
+                g['dist'][d] = {'sep_em': x.get('sep_em') or ult['sep_em'] or '', 'sep_por': x.get('sep_por') or ult['sep_por']}
+            else:
+                g['sug'][d] = falta
+                if enviado > TOL:
+                    g['ja'][d] = enviado
+                    fora += enviado
+            g['dist'].setdefault(d, {})['qtd_reservada'] = sum((i['dist'].get(d) or {}).get('qtd_reservada') or 0 for i in abertos)
+        g['base'] = g['qtd_recebida'] - fora       # de onde saem os campos da tela
+        # se alguém mexer numa das notas com esta tela aberta, a assinatura muda e nada é gravado
+        g['assin'] = '|'.join(f"{i['id']}:{i['qtd_recebida']}:{i['saida']}:{i['sep_em'] or ''}:"
+                              + ','.join(d for d in pdvs if ja(i, d)) for i in its)
+        out.append(g)
+    return sorted(out, key=lambda g: (len(g['its']) < 2, (g['nome'] or '').upper()))
+
+
+def _repartir(g, totais):
+    """Divide os totais digitados (PDVs + Avaria + Consumo) entre as notas em aberto do produto, mexendo o
+    mínimo no que já estava em cada nota e sem deixar uma nota negativa se a outra tem sobra."""
+    its = g['abertos']
+    base = lambda i, d: (i['qtd_avaria'] or 0) if d == 'Avaria' else (i['qtd_consumo'] or 0) if d == 'Consumo' else i['sug'][d]
+    pode = {d: [i for i in its if d in ('Avaria', 'Consumo') or not (i['dist'].get(d) or {}).get('sep_em')] for d in totais}
+    al = {i['id']: {d: base(i, d) for d in totais if i in pode[d]} for i in its}
+    fixo = {i['id']: i['enviado'] for i in its}
+    livre = lambda i: (i['qtd_recebida'] or 0) - fixo[i['id']] - sum(al[i['id']].values())
+    for d, tot in totais.items():
+        dif = tot - sum(al[i['id']][d] for i in pode[d])
+        while dif < -TOL:                      # diminuiu: tira primeiro da nota mais apertada
+            i = min((x for x in pode[d] if al[x['id']][d] > 0), key=livre)
+            q = min(al[i['id']][d], -dif)
+            al[i['id']][d] -= q; dif += q
+        if dif > TOL:                          # aumentou: põe onde há sobra, o resto na primeira
+            for i in sorted(pode[d], key=livre, reverse=True):
+                q = min(dif, max(livre(i), 0))
+                al[i['id']][d] += q; dif -= q
+            if dif > TOL:
+                al[pode[d][0]['id']][d] += dif
+    for a in its:                              # nota que passou do que chegou: passa o excesso para a outra
+        for d in totais:
+            for b in its:
+                if b is a or a not in pode[d] or b not in pode[d]:
+                    continue
+                q = min(-livre(a), livre(b), al[a['id']][d])
+                if q > TOL:
+                    al[a['id']][d] -= q; al[b['id']][d] += q
+    return {k: {d: round(q, 4) for d, q in v.items()} for k, v in al.items()}
+
+
 def _salvar_itens(db, pid, tipo, form):
     """Lê as linhas do formulário (item_ref[], item_nome[], ... e dest_<destino>[])."""
     db.execute('DELETE FROM oc_distrib WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
@@ -1001,6 +1154,94 @@ def register(app, get_db, cafe_insumos=None):
     def _pdvs_sep(tipo):
         return [d for d in DESTINOS[tipo] if d != 'Central']
 
+    @app.route('/compras-pedidos/separacao-conjunta', methods=['GET', 'POST'])
+    def oc_separacao_conjunta():
+        """Separa várias notas do mesmo tipo de uma vez, somando os produtos iguais."""
+        ids = sorted({int(x) for x in request.args.get('ids', '').split(',') if x.strip().isdigit()})
+        db = get_db(); init_tables(db)
+        notas = [(p, i) for p, i in (_carregar(db, x) for x in ids) if p and p['status'] in ('recebido', 'separado')]
+        tipos = {p['tipo'] for p, _ in notas}
+        erro = ('Escolha pelo menos duas notas recebidas.' if len(notas) < 2 else
+                'Só dá para juntar notas do mesmo tipo (revenda com revenda, café com café).' if len(tipos) > 1 or 'insumos' in tipos else None)
+        if erro or all(p['status'] == 'separado' for p, _ in notas):
+            db.close()
+            flash(erro or 'Estas notas já estão baixadas 100%.', 'warning' if erro else 'info')
+            return redirect(url_for('oc_lista'))
+        tipo = tipos.pop()
+        PDVS_SEP = _pdvs_sep(tipo)
+        aqui = url_for('oc_separacao_conjunta', ids=','.join(str(p['id']) for p, _ in notas))
+        grupos = _grupos_conjunta(notas, PDVS_SEP)
+        if request.method == 'POST':
+            f = request.form
+            quem = f.get('separado_por', '').strip()
+            agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+            erros, feitos, reservados = [], [], {}
+            if not quem:
+                erros.append('Informe quem fez a separação.')
+            elif any(g['abertos'] and f.get(f'assin_{g["id"]}') != g['assin'] for g in grupos):
+                erros.append('Uma destas notas mudou enquanto a tela estava aberta. Nada foi gravado: confira e marque de novo.')
+            for g in (grupos if not erros else []):
+                gid = g['id']
+                if not g['abertos']:
+                    continue
+                tudo = bool(f.get(f'ok_{gid}'))
+                tot = {d: max(_f(f.get(f'sep_{gid}_{d}')) or 0, 0) for d in PDVS_SEP if not g['dist'][d].get('sep_em')}
+                marcados = [d for d, q in tot.items() if q > TOL and (tudo or f.get(f'okp_{gid}_{d}'))]
+                tot['Avaria'] = max(_f(f.get(f'avaria_{gid}')) or 0, 0)
+                tot['Consumo'] = max(_f(f.get(f'consumo_{gid}')) or 0, 0)
+                antes = {**g['sug'], 'Avaria': g['qtd_avaria'], 'Consumo': g['qtd_consumo']}
+                mudou = g['iniciado'] and any(abs(q - antes[d]) > TOL for d, q in tot.items())
+                if not (tudo or marcados or mudou):
+                    continue
+                al = _repartir(g, tot)
+                passou = sum(i['enviado'] + sum(al[i['id']].values()) - (i['qtd_recebida'] or 0) for i in g['abertos'])
+                outra = next((i for i in g['its'] if i['sep_em'] and i['saldo'] > TOL), None)
+                if passou > TOL and outra:
+                    erros.append(f'{g["nome"]}: a sobra está na nota #{outra["ped"]["id"]}, já concluída. '
+                                 'Envie a diferença por "Nova separação do saldo" dessa nota.')
+                    continue
+                obs = (f.get(f'obsb_{gid}') or '').strip()
+                for i in g['abertos']:
+                    v = al[i['id']]
+                    qs = {d: q for d, q in v.items() if d not in ('Avaria', 'Consumo')}
+                    _separar_item(db, i['ped'], i, qs, [d for d in marcados if qs.get(d, 0) > TOL],
+                                  v['Avaria'], v['Consumo'], obs, quem, agora)
+                for d, q in tot.items():
+                    if d in PDVS_SEP and d not in marcados and q > TOL:
+                        reservados.setdefault(d, []).append(f'{g["nome"]} {q:g}')
+                feitos.append(g['nome'])
+            if erros or not feitos:
+                db.rollback(); db.close()
+                for e in erros or ['Marque o ✔ dos PDVs (ou do produto inteiro) que já foram separados.']:
+                    flash(e, 'danger' if erros else 'warning')
+                return redirect(aqui)
+            fechadas = []
+            for p, _ in notas:
+                if p['status'] != 'separado' and not db.execute(
+                        'SELECT 1 FROM oc_itens WHERE pedido_id=? AND sep_em IS NULL LIMIT 1', (p['id'],)).fetchone():
+                    db.execute("UPDATE oc_pedidos SET status='separado', separado_por=?, separado_em=? WHERE id=?",
+                               (quem, agora, p['id']))
+                    fechadas.append(f'#{p["id"]}')
+            db.commit()
+            resta = db.execute(f"SELECT COUNT(*) FROM oc_pedidos WHERE status!='separado' AND id IN ({','.join('?' * len(notas))})",
+                               [p['id'] for p, _ in notas]).fetchone()[0]
+            db.close()
+            flash(f'Separação registrada em {len(feitos)} produto(s).'
+                  + (' Nota(s) baixada(s) 100%: ' + ', '.join(fechadas) + '.' if fechadas else '')
+                  + (' Reservado: ' + '; '.join(f'{d}: {", ".join(x)}' for d, x in reservados.items()) + '.' if reservados else ''),
+                  'warning' if resta else 'success')
+            return redirect(aqui if resta else url_for('oc_lista'))
+        db.close()
+        reservas = {}
+        for g in grupos:
+            for d in PDVS_SEP:
+                if g['dist'][d]['qtd_reservada'] > TOL:
+                    reservas.setdefault(d, []).append((g['nome'], g['dist'][d]['qtd_reservada']))
+        forns = list(dict.fromkeys(p['fornecedor'] for p, _ in notas))
+        return render_template('oc_separacao.html', ped={'id': 0, 'status': 'recebido', 'fornecedor': ' + '.join(forns)},
+                               conjunta=[dict(p) for p, _ in notas], itens=grupos, pdvs=PDVS_SEP, usados=[], TIPOS=TIPOS,
+                               n_sep=sum(1 for g in grupos if g['sep_em']), baixas=[], n_saldo=0, log=[], reservas=reservas)
+
     @app.route('/compras-pedidos/<int:pid>/separacao', methods=['GET', 'POST'])
     def oc_separacao(pid):
         db = get_db(); init_tables(db)
@@ -1012,24 +1253,8 @@ def register(app, get_db, cafe_insumos=None):
             db.close()
             flash('Confira a entrega antes de separar.', 'warning')
             return redirect(url_for('oc_conferir', pid=pid))
-        # planejado = o que foi pedido para cada PDV (sem divisão = 0); o editável começa igual ao planejado
         for it in itens:
-            rec = it['qtd_recebida'] or 0
-            ped_tot = it['qtd_pedida'] or 0
-            fator = (rec / ped_tot) if ped_tot and rec < ped_tot - TOL else 1
-            it['sug'], it['plan'] = {}, {}
-            for d in PDVS_SEP:
-                dist = it['dist'].get(d)
-                it['plan'][d] = dist['qtd_pedida'] if dist else 0
-                # editável começa com o planejado (o "Fica na Central" fica vermelho se passar do que chegou)
-                if dist and dist['qtd_separada'] is not None:
-                    it['sug'][d] = dist['qtd_separada']
-                elif dist and dist['qtd_reservada'] is not None:
-                    it['sug'][d] = dist['qtd_reservada']
-                elif it['iniciado']:
-                    it['sug'][d] = 0
-                else:
-                    it['sug'][d] = it['plan'][d]
+            _planejar(it, PDVS_SEP)
         if request.method == 'POST':
             if ped['status'] == 'separado':
                 db.close()
@@ -1058,53 +1283,8 @@ def register(app, get_db, cafe_insumos=None):
                     or abs(avaria - (it['qtd_avaria'] or 0)) > TOL or abs(consumo - (it['qtd_consumo'] or 0)) > TOL)
                 if not (tudo or agora_ok or mudou):
                     continue  # nada marcado neste produto: continua pendente
-                rodada = db.execute('SELECT COALESCE(MAX(rodada),0)+1 FROM oc_sep_log WHERE item_id=?', (iid,)).fetchone()[0]
-                ins = _cafe_ins(it['ref_id']) if ped['tipo'] == 'cafe' else None
-
-                def _cafe_mov(origem, local, q):
-                    if ins and abs(q) > TOL:
-                        db.execute("""INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
-                                      VALUES (?,?,?,?,?,?)""",
-                                   (agora[:10], origem, local, ins['nome'], round(q * ins['tam_kg'], 4), _obs_cafe(pid, True)))
-                falta, saida = 0, it['enviado'] + avaria + consumo
-                for d, q in qs.items():
-                    dist = it['dist'].get(d)
-                    antes = (dist or {}).get('qtd_reservada') or 0
-                    sep = d in agora_ok
-                    if not dist:
-                        if q <= TOL:
-                            continue
-                        did = db.execute('INSERT INTO oc_distrib (item_id, destino, qtd_pedida) VALUES (?,?,0)', (iid, d)).lastrowid
-                    else:
-                        did = dist['id']
-                    if sep:
-                        db.execute('UPDATE oc_distrib SET qtd_separada=?, qtd_reservada=NULL, sep_em=?, sep_por=? WHERE id=?',
-                                   (q, agora, quem, did))
-                        db.execute("""INSERT INTO oc_sep_log (pedido_id, item_id, rodada, destino, qtd, por, em, obs)
-                                      VALUES (?,?,?,?,?,?,?,NULL)""", (pid, iid, rodada, d, q, quem, agora))
-                        _cafe_mov('Reserva', 'Central', antes)      # devolve a reserva e registra o envio
-                        _cafe_mov('Central', d, q)
-                    else:
-                        # não marcado: fica reservado para este PDV, fora do saldo livre da Central
-                        db.execute('UPDATE oc_distrib SET qtd_reservada=? WHERE id=?', (q, did))
-                        _cafe_mov('Reserva', 'Central', antes - q)
-                        if q > TOL:
-                            falta += 1
-                            reservados.append(f'{it["nome"]}: {q:g} para {d}')
-                    saida += q
-                obs = (f.get(f'obsb_{iid}') or '').strip() or it['obs_baixa']
-                for d, q in (('Avaria', avaria - (it['qtd_avaria'] or 0)), ('Consumo interno', consumo - (it['qtd_consumo'] or 0))):
-                    if abs(q) > TOL:
-                        db.execute("""INSERT INTO oc_sep_log (pedido_id, item_id, rodada, destino, qtd, por, em, obs)
-                                      VALUES (?,?,?,?,?,?,?,?)""", (pid, iid, rodada, d, q, quem, agora, obs))
-                        _cafe_mov('Avaria/consumo', 'Central', -q)
-                if ped['tipo'] == 'revenda' and it['ref_id'] and abs(saida - it['saida']) > TOL:
-                    db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
-                               (saida - it['saida'], it['ref_id']))
-                db.execute('UPDATE oc_itens SET qtd_avaria=?, qtd_consumo=?, obs_baixa=? WHERE id=?',
-                           (avaria or None, consumo or None, obs, iid))
-                if not falta:
-                    db.execute('UPDATE oc_itens SET sep_em=?, sep_por=? WHERE id=?', (agora, quem, iid))
+                reservados += _separar_item(db, ped, it, qs, agora_ok, avaria, consumo,
+                                            (f.get(f'obsb_{iid}') or '').strip(), quem, agora)
                 feitos.append(it['nome'])
             if not feitos:
                 db.close()
