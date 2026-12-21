@@ -165,6 +165,12 @@
       <span><i class="bi bi-cart3 me-2"></i>Pedidos de Compra</span>
       {% if n_oc_abertos > 0 %}<span class="badge bg-warning text-dark" title="Aguardando entrega">{{ n_oc_abertos }}</span>{% endif %}
     </a>
+    {% if n_oc_sem_sep > 0 %}
+    <a href="{{ url_for('oc_lista') }}#sem-separacao" style="justify-content:space-between;padding-left:2.5rem" title="Produtos recebidos que ainda não foram separados para os PDVs">
+      <span><i class="bi bi-boxes"></i> Sem separação</span>
+      <span class="badge bg-warning text-dark">{{ n_oc_sem_sep }}</span>
+    </a>
+    {% endif %}
     {% if n_oc_divergencias > 0 %}
     <a href="{{ url_for('oc_divergencias') }}" class="{{ 'active' if request.endpoint == 'oc_divergencias' }}" style="justify-content:space-between;padding-left:2.5rem">
       <span><i class="bi bi-exclamation-triangle me-2"></i>Divergências</span>

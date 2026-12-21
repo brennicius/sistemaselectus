@@ -344,6 +344,44 @@ def contar_divergencias(db):
     return sum(1 for r in rows if _divergente(r))
 
 
+def _sem_separacao(db):
+    """Notas recebidas com produto ainda sem separação: [{ped, dias, itens: [{nome, unidade, pdvs, dividir}], so_ok: [nomes]}].
+    so_ok = nada vai para PDV (fica todo na Central ou não chegou); falta só marcar o ✔ para fechar a nota."""
+    dist = {}
+    for r in db.execute("""SELECT d.* FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id JOIN oc_pedidos p ON p.id=i.pedido_id
+                           WHERE p.status='recebido' AND p.tipo!='insumos' AND i.sep_em IS NULL""").fetchall():
+        dist.setdefault(r['item_id'], []).append(r)
+    notas, hoje = {}, datetime.now().date()
+    ordem = {d: k for k, d in enumerate(DESTINOS['revenda'])}
+    for r in db.execute("""SELECT i.id, i.nome, i.unidade, i.qtd_pedida, i.qtd_recebida, i.pedido_id, p.fornecedor, p.nf_numero,
+                                  p.recebido_em FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
+                           WHERE p.status='recebido' AND p.tipo!='insumos' AND i.sep_em IS NULL
+                           ORDER BY p.recebido_em, p.id, i.nome""").fetchall():
+        n = notas.get(r['pedido_id'])
+        if not n:
+            try:
+                dias = (hoje - datetime.strptime((r['recebido_em'] or '')[:10], '%Y-%m-%d').date()).days
+            except ValueError:
+                dias = 0
+            n = notas[r['pedido_id']] = {'id': r['pedido_id'], 'fornecedor': r['fornecedor'], 'nf': r['nf_numero'],
+                                         'dias': dias, 'itens': [], 'so_ok': []}
+        ds = dist.get(r['id'], [])
+        ini = any(d['sep_em'] or d['qtd_reservada'] is not None for d in ds)
+        pdvs = []
+        for d in sorted(ds, key=lambda x: ordem.get(x['destino'], 99)):
+            if d['destino'] == 'Central' or d['sep_em']:
+                continue
+            q = d['qtd_reservada'] if d['qtd_reservada'] is not None else (0 if ini else d['qtd_pedida'] or 0)
+            if q > TOL:
+                pdvs.append({'pdv': d['destino'], 'qtd': q, 'reservado': d['qtd_reservada'] is not None})
+        dividir = 0 if ini else round((r['qtd_pedida'] or 0) - sum(d['qtd_pedida'] or 0 for d in ds), 4)
+        if (r['qtd_recebida'] or 0) > TOL and (pdvs or dividir > TOL):
+            n['itens'].append({'nome': r['nome'], 'unidade': r['unidade'], 'pdvs': pdvs, 'dividir': max(dividir, 0)})
+        else:
+            n['so_ok'].append(r['nome'] + ('' if (r['qtd_recebida'] or 0) > TOL else ' (não chegou)'))
+    return list(notas.values())
+
+
 def _produtos(db, tipo):
     if tipo == 'insumos':
         rows = db.execute('''SELECT id, nome, unidade_compra AS unidade, preco_compra AS preco,
@@ -718,10 +756,11 @@ def register(app, get_db, cafe_insumos=None):
             init_tables(db)
             n = contar_divergencias(db)
             na = db.execute("SELECT COUNT(*) FROM oc_pedidos WHERE status='aberto'").fetchone()[0]
+            ns = sum(len(x['itens']) for x in _sem_separacao(db))
             db.close()
         except Exception:
-            n, na = 0, 0
-        return dict(n_oc_divergencias=n, n_oc_abertos=na)
+            n, na, ns = 0, 0, 0
+        return dict(n_oc_divergencias=n, n_oc_abertos=na, n_oc_sem_sep=ns)
 
     @app.route('/compras-pedidos')
     def oc_lista():
@@ -755,11 +794,12 @@ def register(app, get_db, cafe_insumos=None):
             p['iniciado'] = p['n_sep'] > 0 or db.execute('''SELECT 1 FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id
                 WHERE i.pedido_id=? AND (d.sep_em IS NOT NULL OR d.qtd_reservada IS NOT NULL) LIMIT 1''', (p['id'],)).fetchone() is not None
         ndiv = contar_divergencias(db)
+        sem_sep = _sem_separacao(db)
         fornecedores = [r[0] for r in db.execute(
             'SELECT DISTINCT fornecedor FROM oc_pedidos ORDER BY fornecedor COLLATE NOCASE').fetchall()]
         db.close()
         return render_template('oc_lista.html', pedidos=peds, TIPOS=TIPOS, STATUS=STATUS,
-                               tipo=tipo, status=status, ndiv=ndiv, fornecedores=fornecedores,
+                               tipo=tipo, status=status, ndiv=ndiv, sem_sep=sem_sep, fornecedores=fornecedores,
                                fornecedor=forn, de=de, ate=ate,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
