@@ -27,24 +27,18 @@
 {% if sem_sep %}
 <details id="sem-separacao" class="alert alert-warning py-2 mb-3" open>
   <summary style="cursor:pointer"><i class="bi bi-boxes me-1"></i>
-    <strong>{{ sem_sep|map(attribute='itens')|map('length')|sum }}</strong> produto(s) com estoque na Central <strong>faltando separar</strong>, em {{ sem_sep|length }} nota(s)</summary>
+    <strong>{{ sem_sep|length }}</strong> produto(s) com saldo na Central <strong>sem planejado para nenhum PDV</strong></summary>
   <div class="table-responsive bg-white rounded mt-2" style="max-height:340px;overflow:auto">
   <table class="table table-sm align-middle mb-0">
-    <thead class="table-light" style="position:sticky;top:0"><tr><th>Pedido</th><th>Produto</th><th class="text-end">Na Central</th><th class="ps-4">Planejado para</th><th></th></tr></thead>
+    <thead class="table-light" style="position:sticky;top:0"><tr><th>Produto</th><th class="text-end">Saldo na Central</th><th class="ps-4">Separar pela nota</th></tr></thead>
     <tbody>
-    {% for n in sem_sep %}{% for it in n['itens'] %}
+    {% for it in sem_sep %}
       <tr>
-        {% if loop.first %}<td rowspan="{{ n['itens']|length }}" class="align-top text-nowrap"><b>#{{ n.id }}</b> {{ n.fornecedor }}
-          <div class="small text-muted">{% if n.nf %}NF {{ n.nf }}{% endif %}</div>
-          <span class="badge {{ 'bg-danger' if n.dias >= 2 else 'bg-secondary' }}">{{ 'chegou hoje' if n.dias <= 0 else 'chegou ontem' if n.dias == 1 else 'chegou há %d dias'|format(n.dias) }}</span></td>{% endif %}
         <td class="fw-semibold">{{ it.nome }}</td>
-        <td class="text-end fw-bold text-nowrap">{{ fq(it.central) }}{% if (it.central - it.nota)|abs > 0.005 %}<div class="small text-muted fw-normal">{{ fq(it.nota) }} desta nota</div>{% endif %}</td>
-        <td class="ps-4">{% for d in it.pdvs %}<span class="badge border bg-light text-dark me-1">{{ d.pdv }} {{ fq(d.qtd) }}</span>{% endfor %}
-          {% if it.dividir > 0.005 %}<span class="badge bg-info-subtle text-info-emphasis border border-info">{{ fq(it.dividir) }} para dividir</span>
-          {% elif not it.pdvs %}<span class="small text-muted">sem PDV definido</span>{% endif %}</td>
-        {% if loop.first %}<td rowspan="{{ n['itens']|length }}" class="align-top text-end"><a href="{{ url_for('oc_separacao', pid=n.id) }}" class="btn btn-sm btn-success">Separar</a></td>{% endif %}
+        <td class="text-end fw-bold text-nowrap">{{ fq(it.livre) }} <span class="small text-muted fw-normal">{{ it.unidade or '' }}</span></td>
+        <td class="ps-4">{% for n in it.notas %}<a href="{{ url_for('oc_separacao_saldo' if n.feito else 'oc_separacao', pid=n.id) }}" class="btn btn-sm btn-outline-success py-0 me-1 mb-1" title="{{ 'chegou hoje' if n.dias <= 0 else 'chegou ontem' if n.dias == 1 else 'chegou há %d dias'|format(n.dias) }}">#{{ n.id }} {{ n.fornecedor }}: <b>{{ fq(n.qtd) }}</b></a>{% endfor %}</td>
       </tr>
-    {% endfor %}{% endfor %}
+    {% endfor %}
     </tbody>
   </table>
   </div>

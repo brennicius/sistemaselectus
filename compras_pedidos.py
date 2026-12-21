@@ -344,35 +344,42 @@ def contar_divergencias(db):
     return sum(1 for r in rows if _divergente(r))
 
 
-def _sem_separacao(db):
-    """Produtos recebidos com saldo livre na Central que ainda não foram separados, por nota:
-    [{id, fornecedor, nf, dias, itens: [{nome, unidade, central, nota, pdvs, dividir}]}].
-    Produto já começado fica de fora: o que falta nele está reservado para um PDV (aparece no status do pedido)."""
-    notas, hoje = {}, datetime.now().date()
-    ordem = {d: k for k, d in enumerate(DESTINOS['revenda'])}
-    for r in db.execute("""SELECT i.id, i.nome, i.unidade, i.qtd_pedida, i.qtd_recebida, i.pedido_id, p.tipo, p.fornecedor,
-                                  p.nf_numero, p.recebido_em, e.estoque_atual AS central
+def _saldo_livre(db):
+    """Saldo que está na Central sem PDV planejado, um registro por produto:
+    [{nome, unidade, livre, notas: [{id, fornecedor, qtd, dias, feito}]}]. livre = estoque da Central menos o que já
+    está planejado e ainda não foi separado (o reservado já saiu do estoque)."""
+    dist = {}
+    for d in db.execute("""SELECT d.* FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id JOIN oc_pedidos p ON p.id=i.pedido_id
+                           WHERE p.status!='aberto' AND p.tipo!='insumos' AND d.destino!='Central'""").fetchall():
+        dist.setdefault(d['item_id'], []).append(d)
+    prods, hoje = {}, datetime.now().date()
+    for r in db.execute("""SELECT i.*, p.tipo, p.fornecedor, p.status, p.recebido_em, e.estoque_atual AS central
                            FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
                            LEFT JOIN estoque_revenda e ON e.id=i.ref_id AND p.tipo='revenda'
-                           WHERE p.status='recebido' AND p.tipo!='insumos' AND i.sep_em IS NULL AND i.qtd_recebida>?
-                           ORDER BY p.recebido_em, p.id, i.nome""", (TOL,)).fetchall():
-        central = r['central'] if r['central'] is not None else r['qtd_recebida']   # café: vale o que chegou na nota
-        ds = db.execute('SELECT * FROM oc_distrib WHERE item_id=?', (r['id'],)).fetchall()
-        if central <= TOL or any(d['sep_em'] or d['qtd_reservada'] is not None for d in ds):
-            continue
-        n = notas.get(r['pedido_id'])
-        if not n:
+                           WHERE p.status!='aberto' AND p.tipo!='insumos' AND i.qtd_recebida>?
+                           ORDER BY p.recebido_em, p.id""", (TOL,)).fetchall():
+        ds, feito = dist.get(r['id'], []), bool(r['sep_em'] or r['status'] == 'separado')
+        ini = feito or any(d['sep_em'] or d['qtd_reservada'] is not None for d in ds)
+        plano = 0 if ini else sum(d['qtd_pedida'] or 0 for d in ds)
+        saiu = sum((d['qtd_separada'] or 0) + (d['qtd_reservada'] or 0) for d in ds) if ini else 0
+        g = prods.setdefault((r['tipo'], r['ref_id'] or r['nome']), {'nome': r['nome'], 'unidade': r['unidade'],
+                             'central': r['central'], 'plano': 0, 'notas': []})
+        g['plano'] += plano
+        q = round(r['qtd_recebida'] - plano - saiu - (r['qtd_avaria'] or 0) - (r['qtd_consumo'] or 0), 4)
+        if q > TOL:
             try:
                 dias = (hoje - datetime.strptime((r['recebido_em'] or '')[:10], '%Y-%m-%d').date()).days
             except ValueError:
                 dias = 0
-            n = notas[r['pedido_id']] = {'id': r['pedido_id'], 'fornecedor': r['fornecedor'], 'nf': r['nf_numero'],
-                                         'dias': dias, 'itens': []}
-        pdvs = [{'pdv': d['destino'], 'qtd': d['qtd_pedida']} for d in sorted(ds, key=lambda x: ordem.get(x['destino'], 99))
-                if d['destino'] != 'Central' and (d['qtd_pedida'] or 0) > TOL]
-        n['itens'].append({'nome': r['nome'], 'unidade': r['unidade'], 'central': central, 'nota': r['qtd_recebida'], 'pdvs': pdvs,
-                           'dividir': max(round((r['qtd_pedida'] or 0) - sum(d['qtd_pedida'] or 0 for d in ds), 4), 0)})
-    return list(notas.values())
+            g['notas'].append({'id': r['pedido_id'], 'fornecedor': r['fornecedor'], 'qtd': q, 'dias': dias, 'feito': feito})
+    out = []
+    for g in prods.values():
+        da_nota = sum(n['qtd'] for n in g['notas'])
+        # revenda: vale o estoque real da Central (se já foi baixado por outro caminho, não aparece); café: o que as notas deixaram
+        g['livre'] = round(da_nota if g['central'] is None else g['central'] - g['plano'], 4)
+        if da_nota > TOL and g['livre'] > TOL:
+            out.append(g)
+    return sorted(out, key=lambda g: (g['nome'] or '').upper())
 
 
 def _produtos(db, tipo):
@@ -749,7 +756,7 @@ def register(app, get_db, cafe_insumos=None):
             init_tables(db)
             n = contar_divergencias(db)
             na = db.execute("SELECT COUNT(*) FROM oc_pedidos WHERE status='aberto'").fetchone()[0]
-            ns = sum(len(x['itens']) for x in _sem_separacao(db))
+            ns = len(_saldo_livre(db))
             db.close()
         except Exception:
             n, na, ns = 0, 0, 0
@@ -787,7 +794,7 @@ def register(app, get_db, cafe_insumos=None):
             p['iniciado'] = p['n_sep'] > 0 or db.execute('''SELECT 1 FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id
                 WHERE i.pedido_id=? AND (d.sep_em IS NOT NULL OR d.qtd_reservada IS NOT NULL) LIMIT 1''', (p['id'],)).fetchone() is not None
         ndiv = contar_divergencias(db)
-        sem_sep = _sem_separacao(db)
+        sem_sep = _saldo_livre(db)
         fornecedores = [r[0] for r in db.execute(
             'SELECT DISTINCT fornecedor FROM oc_pedidos ORDER BY fornecedor COLLATE NOCASE').fetchall()]
         db.close()
