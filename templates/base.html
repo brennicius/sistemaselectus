@@ -177,7 +177,7 @@
       <span class="badge bg-danger">{{ n_oc_divergencias }}</span>
     </a>
     {% endif %}
-    {% set estoque_open = request.endpoint in ('alertas', 'estoque_cozinha', 'estoque_central_pagina', 'estoque_outros', 'estoque_historico', 'estoque_pdv', 'estoque_consolidado', 'estoque_semana', 'estoque_reposicao') %}
+    {% set estoque_open = request.endpoint in ('alertas', 'estoque_cozinha', 'estoque_central_pagina', 'estoque_outros', 'estoque_historico', 'estoque_pdv', 'estoque_consolidado', 'estoque_semana', 'estoque_reposicao', 'consumo_interno') %}
     {% set revenda_open = request.endpoint in ('estoque_pdv', 'estoque_consolidado', 'estoque_semana', 'estoque_reposicao') %}
     <button class="sidebar-group-toggle d-flex align-items-center justify-content-between w-100"
             type="button"
@@ -205,6 +205,9 @@
       <a href="{{ url_for('estoque_historico') }}"
          class="sidebar-sub {{ 'active' if request.endpoint == 'estoque_historico' }}"
          style="padding-left:2.5rem"><i class="bi bi-clock-history me-2"></i>Histórico</a>
+      <a href="{{ url_for('consumo_interno') }}"
+         class="sidebar-sub {{ 'active' if request.endpoint == 'consumo_interno' }}"
+         style="padding-left:2.5rem"><i class="bi bi-person-check me-2"></i>Consumo interno</a>
       <button class="sidebar-sub sidebar-group-toggle d-flex align-items-center justify-content-between w-100"
               type="button" style="background:none;border:none;padding-left:1.5rem"
               data-bs-toggle="collapse" data-bs-target="#sub-revenda"

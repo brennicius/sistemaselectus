@@ -6807,6 +6807,8 @@ import compras_pedidos as _oc
 _oc.register(app, get_db, CAFE_FICHA_INSUMOS)
 import sugestao_compras as _sg
 _sg.register(app, get_db)
+import consumo_interno as _ci
+_ci.register(app, get_db)
 
 
 if __name__ == '__main__':

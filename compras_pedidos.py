@@ -344,7 +344,7 @@ def contar_divergencias(db):
     return sum(1 for r in rows if _divergente(r))
 
 
-def _saldo_livre(db):
+def _saldo_livre(db, todos=False):
     """Saldo que está na Central sem PDV planejado, um registro por produto:
     [{nome, unidade, livre, notas: [{id, fornecedor, qtd, dias, feito}]}]. livre = estoque da Central menos o que já
     está planejado e ainda não foi separado (o reservado já saiu do estoque)."""
@@ -363,7 +363,7 @@ def _saldo_livre(db):
         plano = 0 if ini else sum(d['qtd_pedida'] or 0 for d in ds)
         saiu = sum((d['qtd_separada'] or 0) + (d['qtd_reservada'] or 0) for d in ds) if ini else 0
         g = prods.setdefault((r['tipo'], r['ref_id'] or r['nome']), {'nome': r['nome'], 'unidade': r['unidade'],
-                             'central': r['central'], 'plano': 0, 'notas': []})
+                             'tipo': r['tipo'], 'ref_id': r['ref_id'], 'central': r['central'], 'plano': 0, 'notas': []})
         g['plano'] += plano
         q = round(r['qtd_recebida'] - plano - saiu - (r['qtd_avaria'] or 0) - (r['qtd_consumo'] or 0), 4)
         if q > TOL:
@@ -371,7 +371,9 @@ def _saldo_livre(db):
                 dias = (hoje - datetime.strptime((r['recebido_em'] or '')[:10], '%Y-%m-%d').date()).days
             except ValueError:
                 dias = 0
-            g['notas'].append({'id': r['pedido_id'], 'fornecedor': r['fornecedor'], 'qtd': q, 'dias': dias, 'feito': feito})
+            g['notas'].append({'id': r['pedido_id'], 'item_id': r['id'], 'fornecedor': r['fornecedor'], 'qtd': q, 'dias': dias, 'feito': feito})
+    if todos:
+        return prods
     out = []
     for g in prods.values():
         da_nota = sum(n['qtd'] for n in g['notas'])
@@ -1048,9 +1050,9 @@ def register(app, get_db, cafe_insumos=None):
             db.close()
             flash('Só dá para desfazer o recebimento de um pedido recebido e ainda não baixado.', 'warning')
             return redirect(url_for('oc_ver', pid=pid))
-        if any(it['iniciado'] for it in itens):
+        if any(it['iniciado'] or it['qtd_avaria'] or it['qtd_consumo'] for it in itens):
             db.close()
-            flash('Já há produtos separados ou reservados para os PDVs nesta nota; não dá para desfazer o recebimento.', 'danger')
+            flash('Já há produtos separados, reservados ou baixados (avaria/consumo interno) nesta nota; não dá para desfazer o recebimento.', 'danger')
             return redirect(url_for('oc_ver', pid=pid))
         if not quem:
             db.close()

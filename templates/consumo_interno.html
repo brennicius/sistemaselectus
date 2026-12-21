@@ -1,0 +1,158 @@
+{% extends "base.html" %}
+{% block title %}Consumo interno{% endblock %}
+{% macro fq(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
+{% set meses = ['janeiro','fevereiro','março','abril','maio','junho','julho','agosto','setembro','outubro','novembro','dezembro'] %}
+{% block content %}
+<div class="page-header">
+  <h1><i class="bi bi-person-check me-2"></i>Consumo interno</h1>
+  <p class="mb-0">Produtos do <b>Estoque Central</b> usados pela própria equipe (revenda e insumos). A quantidade sai do estoque na hora em que você lança.</p>
+</div>
+
+<div class="card shadow-sm mb-4" style="max-width:1100px">
+  <div class="card-header fw-bold"><i class="bi bi-box-arrow-right me-1"></i>Lançar retirada</div>
+  <div class="card-body">
+  <form method="post" id="form-ci" onsubmit="return confirmar()">
+    <input type="hidden" name="acima" id="acima" value="">
+    <table class="table table-sm align-middle mb-2" id="linhas">
+      <thead class="table-light"><tr><th style="min-width:320px">Produto</th><th style="width:130px">Quantidade</th><th>No estoque da Central</th><th class="text-end">Custo</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <button type="button" class="btn btn-sm btn-outline-secondary mb-3" onclick="novaLinha()"><i class="bi bi-plus-lg me-1"></i>Outro produto</button>
+    <div class="row g-2 align-items-end">
+      <div class="col-6 col-md-2">
+        <label class="form-label small mb-0" for="data">Dia</label>
+        <input type="date" id="data" name="data" class="form-control" value="{{ hoje }}" max="{{ hoje }}" required>
+      </div>
+      <div class="col-6 col-md-3">
+        <label class="form-label small mb-0" for="quem">Quem retirou</label>
+        <input type="text" id="quem" name="quem" class="form-control" required>
+      </div>
+      <div class="col-12 col-md-4">
+        <label class="form-label small mb-0" for="motivo">Motivo <span class="text-muted">(opcional)</span></label>
+        <input type="text" id="motivo" name="motivo" class="form-control" placeholder="Ex.: lanche da equipe, degustação, reunião">
+      </div>
+      <div class="col-12 col-md-3 d-flex align-items-end gap-2">
+        <div class="small text-muted">Total: <b class="text-dark fs-6" id="total-form">R$ 0,00</b></div>
+        <button class="btn btn-primary ms-auto"><i class="bi bi-check-lg me-1"></i>Lançar</button>
+      </div>
+    </div>
+  </form>
+  </div>
+</div>
+<datalist id="lista-prod">{% for p in prods %}<option value="{{ p.nome }} · {{ 'Revenda' if p.origem == 'revenda' else 'Insumo' }}">{% endfor %}</datalist>
+
+<div class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('consumo_interno', mes=mes_ant) }}" aria-label="Mês anterior"><i class="bi bi-chevron-left"></i></a>
+  <h2 class="h5 mb-0">{{ meses[mes[5:7]|int - 1]|capitalize }} de {{ mes[:4] }}</h2>
+  <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('consumo_interno', mes=mes_seg) }}" aria-label="Mês seguinte"><i class="bi bi-chevron-right"></i></a>
+  <span class="ms-3">Total do mês: <b class="fs-5">{{ total|brl }}</b> · {{ lanc|length }} lançamento(s)</span>
+</div>
+
+{% if not lanc %}
+<div class="alert alert-light border" style="max-width:1100px">Nenhum consumo interno lançado neste mês.</div>
+{% else %}
+<div class="row g-3" style="max-width:1400px">
+  <div class="col-12 col-xl-8">
+    <div class="card shadow-sm"><div class="card-header fw-bold">Lançamentos</div>
+    <div class="card-body p-0"><div class="table-responsive">
+    <table class="table table-sm align-middle mb-0">
+      <thead class="table-light"><tr><th>Dia</th><th>Produto</th><th class="text-end">Qtd.</th><th class="text-end">Custo</th><th>Quem</th><th>Motivo</th><th></th></tr></thead>
+      <tbody>
+      {% for l in lanc %}
+        <tr>
+          <td class="text-nowrap">{{ l.data[8:10] }}/{{ l.data[5:7] }}</td>
+          <td>{{ l.nome }}
+            {% if l.fonte == 'nota' %}<div class="small text-muted">lançado na separação do <a href="{{ url_for('oc_separacao', pid=l.pedido_id) }}">pedido #{{ l.pedido_id }}</a></div>
+            {% elif l.baixado < l.qtd - 0.005 %}<div class="small text-danger">só {{ fq(l.baixado) }} saiu do estoque (o sistema não tinha mais)</div>{% endif %}</td>
+          <td class="text-end text-nowrap fw-semibold">{{ fq(l.qtd) }} <span class="small text-muted fw-normal">{{ l.unidade or '' }}</span></td>
+          <td class="text-end text-nowrap">{{ l.custo|brl if l.custo is not none else '—' }}</td>
+          <td class="small">{{ l.quem or '' }}</td>
+          <td class="small">{{ l.motivo or '' }}</td>
+          <td class="text-end">{% if l.fonte == 'tela' %}
+            <form method="post" action="{{ url_for('consumo_interno_excluir', cid=l.id) }}" class="d-inline" onsubmit="return desfazer(this, {{ l.nome|tojson|forceescape }})">
+              <input type="hidden" name="por"><button class="btn btn-sm btn-outline-danger py-0" title="Desfazer: o produto volta para o Estoque Central" aria-label="Desfazer lançamento de {{ l.nome }}"><i class="bi bi-arrow-counterclockwise"></i></button>
+            </form>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table></div></div></div>
+  </div>
+  <div class="col-12 col-xl-4">
+    <div class="card shadow-sm"><div class="card-header fw-bold">Por produto no mês</div>
+    <div class="card-body p-0">
+    <table class="table table-sm mb-0">
+      <thead class="table-light"><tr><th>Produto</th><th class="text-end">Qtd.</th><th class="text-end">Custo</th></tr></thead>
+      <tbody>{% for g in resumo %}<tr><td class="small">{{ g.nome }}</td><td class="text-end text-nowrap">{{ fq(g.qtd) }} <span class="small text-muted">{{ g.unidade or '' }}</span></td>
+        <td class="text-end text-nowrap">{{ g.custo|brl }}{% if g.sem_custo %} <span class="text-warning" title="Produto sem custo cadastrado">*</span>{% endif %}</td></tr>{% endfor %}</tbody>
+      <tfoot><tr class="fw-bold"><td>Total</td><td></td><td class="text-end">{{ total|brl }}</td></tr></tfoot>
+    </table></div></div>
+  </div>
+</div>
+{% endif %}
+
+<script>
+const PRODS = {{ prods|tojson }};
+const POR_ROTULO = {};
+PRODS.forEach(p => POR_ROTULO[p.nome + ' · ' + (p.origem === 'revenda' ? 'Revenda' : 'Insumo')] = p);
+const br = v => (Math.round(v * 1000) / 1000).toLocaleString('pt-BR');
+const brl = v => v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+const num = s => { s = (s || '').toString().trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
+
+function novaLinha() {
+  const tr = document.createElement('tr');
+  tr.innerHTML = `<td><input class="form-control form-control-sm busca" list="lista-prod" placeholder="Digite para buscar…" autocomplete="off" aria-label="Produto">
+      <input type="hidden" name="prod"></td>
+    <td><input name="qtd" class="form-control form-control-sm text-center qtd" inputmode="decimal" placeholder="0" aria-label="Quantidade"></td>
+    <td class="small info text-muted"></td><td class="text-end custo text-nowrap"></td>
+    <td class="text-end"><button type="button" class="btn btn-sm btn-link text-danger p-0" aria-label="Tirar esta linha" onclick="this.closest('tr').remove(); calc()"><i class="bi bi-x-lg"></i></button></td>`;
+  document.querySelector('#linhas tbody').appendChild(tr);
+  tr.querySelector('.busca').addEventListener('input', calc);
+  tr.querySelector('.qtd').addEventListener('input', calc);
+  tr.querySelector('.busca').focus();
+}
+
+function calc() {
+  let tot = 0;
+  document.querySelectorAll('#linhas tbody tr').forEach(tr => {
+    const p = POR_ROTULO[tr.querySelector('.busca').value];
+    const q = num(tr.querySelector('.qtd').value);
+    tr.querySelector('[name=prod]').value = p ? p.k : '';
+    const info = tr.querySelector('.info'), custo = tr.querySelector('.custo');
+    tr.classList.remove('table-danger', 'table-warning');
+    if (!p) { info.textContent = ''; custo.textContent = ''; return; }
+    let t = `<b class="text-dark">${br(p.estoque)}</b> ${p.unidade}`;
+    if (p.plano > 0) t += ` · ${br(p.plano)} planejado p/ PDVs · <b class="text-dark">${br(Math.max(p.livre, 0))}</b> livre`;
+    if (p.plano > 0 && q > p.livre + 0.005) { tr.classList.add('table-danger'); t += '<div class="text-danger fw-semibold">Passa do livre: o resto já é dos PDVs</div>'; }
+    else if (q > p.estoque + 0.005) { tr.classList.add('table-warning'); t += '<div class="text-warning-emphasis fw-semibold">Passa do estoque do sistema</div>'; }
+    info.innerHTML = t;
+    if (p.custo) { const v = p.custo * q; tot += v; custo.textContent = q ? brl(v) : brl(p.custo) + '/' + p.unidade; }
+    else custo.innerHTML = '<span class="text-muted">sem custo</span>';
+  });
+  document.getElementById('total-form').textContent = brl(tot);
+}
+
+function confirmar() {
+  const trs = [...document.querySelectorAll('#linhas tbody tr')];
+  for (const tr of trs) {
+    const busca = tr.querySelector('.busca').value.trim(), q = num(tr.querySelector('.qtd').value);
+    if (!busca && !q) continue;
+    if (!tr.querySelector('[name=prod]').value) { alert('Escolha o produto na lista: "' + busca + '" não foi encontrado.'); tr.querySelector('.busca').focus(); return false; }
+    if (q <= 0) { alert('Informe a quantidade.'); tr.querySelector('.qtd').focus(); return false; }
+  }
+  if (document.querySelector('#linhas tr.table-danger')) { alert('Há produto passando do saldo livre: o resto está planejado para os PDVs. Diminua a quantidade.'); return false; }
+  if (document.querySelector('#linhas tr.table-warning')) {
+    if (!confirm('A quantidade passa do estoque que o sistema mostra na Central. O estoque vai a zero. Confirma?')) return false;
+    document.getElementById('acima').value = '1';
+  }
+  return true;
+}
+
+function desfazer(f, nome) {
+  const por = prompt('Desfazer o consumo de ' + nome + '? O produto volta para o Estoque Central.\n\nQuem está desfazendo?');
+  if (!por || !por.trim()) return false;
+  f.querySelector('[name=por]').value = por.trim();
+  return true;
+}
+novaLinha();
+</script>
+{% endblock %}
