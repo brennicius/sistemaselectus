@@ -99,7 +99,7 @@
         <tr>
           <th>Produto</th>
           {% if pdv_label == 'Central' %}
-          <th style="width:160px">Fornecedor</th>
+          <th style="width:210px">Fornecedor</th>
           <th class="text-center" style="width:170px">Preço (R$)</th>
           {% endif %}
           <th class="text-center" style="width:100px">Estoque Atual</th>
@@ -116,8 +116,15 @@
           <td class="fw-semibold small">{{ item.nome }}</td>
           {% if pdv_label == 'Central' %}
           <td>
+            <div class="d-flex gap-1 align-items-center">
             <input type="text" name="fornecedor" form="preco{{ item.id }}" value="{{ item.fornecedor or '' }}"
-                   list="lista_forn" class="form-control form-control-sm forn-input" title="Fornecedor">
+                   list="lista_forn" class="form-control form-control-sm forn-input" title="Fornecedor principal">
+            {% set nf = n_forn.get(item.id, 0) %}
+            <button type="button" class="btn btn-sm {{ 'btn-primary' if nf > 1 else 'btn-outline-secondary' }} py-0 px-1 text-nowrap"
+                    title="Outros fornecedores e preços" aria-label="Fornecedores de {{ item.nome }}" onclick="verForn({{ item.id }})">
+              <i class="bi bi-truck" style="font-size:.7rem"></i>{% if nf > 1 %} <span style="font-size:.7rem">{{ nf }}</span>{% else %}<span style="font-size:.7rem">+</span>{% endif %}
+            </button>
+            </div>
           </td>
           <td>
             <form method="POST" id="preco{{ item.id }}" class="d-flex gap-1 justify-content-center align-items-center">
@@ -201,6 +208,38 @@
   <option value="{{ f }}">
   {% endfor %}
 </datalist>
+
+<div class="modal fade" id="modalForn" tabindex="-1">
+  <div class="modal-dialog modal-lg">
+    <div class="modal-content">
+      <div class="modal-header" style="background:#1a3a5c">
+        <h6 class="modal-title text-white"><i class="bi bi-truck me-2"></i>Fornecedores · <span id="forn_nome"></span></h6>
+        <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal" aria-label="Fechar"></button>
+      </div>
+      <div class="modal-body">
+        <div id="forn_erro" class="alert alert-danger py-1 small d-none"></div>
+        <table class="table table-sm align-middle mb-3">
+          <thead><tr><th>Fornecedor</th><th class="text-end">Preço no pedido</th><th class="text-end">Última compra</th><th></th></tr></thead>
+          <tbody id="forn_corpo"></tbody>
+        </table>
+        <form id="forn_form" class="row g-2 align-items-end border-top pt-3" onsubmit="return salvarForn(event)">
+          <div class="col-sm-6">
+            <label class="form-label small mb-1" for="forn_novo">Outro fornecedor</label>
+            <input id="forn_novo" class="form-control form-control-sm" list="lista_forn_todos" required autocomplete="off" placeholder="Ex.: Salvador News">
+          </div>
+          <div class="col-sm-3">
+            <label class="form-label small mb-1" for="forn_preco">Preço (R$) <span class="text-muted">opcional</span></label>
+            <input id="forn_preco" class="form-control form-control-sm text-end" inputmode="decimal" placeholder="0,00">
+          </div>
+          <div class="col-sm-3"><button class="btn btn-sm btn-primary w-100"><i class="bi bi-plus-lg me-1"></i>Adicionar / atualizar</button></div>
+        </form>
+        <p class="small text-muted mt-2 mb-0">O <b>principal</b> é o da linha do produto. Os outros aparecem no Pedido de Revenda de cada fornecedor,
+          com o <b>preço no pedido</b>: o informado aqui ou o da última compra, o que for mais recente. <b>Tornar principal</b> troca o fornecedor e o preço do cadastro.</p>
+      </div>
+    </div>
+  </div>
+</div>
+<datalist id="lista_forn_todos">{% for f in fornecedores_todos %}<option value="{{ f }}">{% endfor %}</datalist>
 
 <div class="modal fade" id="modalHist" tabindex="-1">
   <div class="modal-dialog">
@@ -384,6 +423,55 @@ async function verHistorico(id) {
   });
   bootstrap.Modal.getOrCreateInstance(document.getElementById('modalHist')).show();
 }
+
+let FORN_ID = null, FORN_MUDOU = false;
+const reaisF = v => v == null ? '—' : v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+const dataF = s => s ? s.slice(0, 10).split('-').reverse().join('/') : '';
+const escF = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+function mostrarForn(d) {
+  FORN_ID = d.id;
+  document.getElementById('forn_nome').textContent = d.nome;
+  const err = document.getElementById('forn_erro');
+  err.textContent = d.erro || ''; err.classList.toggle('d-none', !d.erro);
+  const corpo = document.getElementById('forn_corpo');
+  if (!d.fornecedores.length) corpo.innerHTML = '<tr><td colspan="4" class="text-muted">Nenhum fornecedor ainda.</td></tr>';
+  else corpo.innerHTML = d.fornecedores.map(f => `<tr>
+      <td class="fw-semibold">${escF(f.fornecedor)}${f.principal ? ' <span class="badge text-bg-warning ms-1">★ principal</span>' : ''}</td>
+      <td class="text-end fw-semibold">${reaisF(f.vale)}${f.extra && f.preco != null ? `<div class="small text-muted fw-normal">informado ${reaisF(f.preco)}${f.em ? ' em ' + dataF(f.em) : ''}</div>` : ''}</td>
+      <td class="text-end">${f.pago != null ? reaisF(f.pago) + `<div class="small text-muted">pedido #${f.pedido} · ${dataF(f.pago_em)}</div>` : '<span class="text-muted">—</span>'}</td>
+      <td class="text-end text-nowrap">${f.principal ? '' : `
+        <button type="button" class="btn btn-sm btn-outline-primary py-0" data-f="${escF(f.fornecedor)}" onclick="acaoForn('principal', this.dataset.f)">Tornar principal</button>
+        ${f.extra ? `<button type="button" class="btn btn-sm btn-outline-danger py-0" title="Remover" aria-label="Remover ${escF(f.fornecedor)}" data-f="${escF(f.fornecedor)}" onclick="acaoForn('remover', this.dataset.f)"><i class="bi bi-trash"></i></button>` : '<span class="small text-muted" title="Aparece porque já houve pedido com este fornecedor">das compras</span>'}`}</td></tr>`).join('');
+  const linha = document.querySelector(`#preco${d.id}`);
+  const p = d.fornecedores.find(f => f.principal);
+  if (p && linha) {
+    const fi = document.querySelector(`input[form="preco${d.id}"]`);
+    if (fi) fi.value = p.fornecedor;
+    if (FORN_MUDOU && p.preco != null) linha.querySelector('[name=preco]').value = p.preco.toFixed(2).replace('.', ',');
+  }
+}
+async function verForn(id) {
+  mostrarForn(await (await fetch(`/estoque-revenda/${id}/fornecedores`)).json());
+  document.getElementById('forn_novo').value = ''; document.getElementById('forn_preco').value = '';
+  bootstrap.Modal.getOrCreateInstance(document.getElementById('modalForn')).show();
+}
+async function postForn(dados) {
+  FORN_MUDOU = true;
+  const r = await fetch(`/estoque-revenda/${FORN_ID}/fornecedores`, {method: 'POST', body: new URLSearchParams(dados)});
+  mostrarForn(await r.json());
+}
+function salvarForn(ev) {
+  ev.preventDefault();
+  postForn({acao: 'salvar', fornecedor: document.getElementById('forn_novo').value, preco: document.getElementById('forn_preco').value})
+    .then(() => { if (document.getElementById('forn_erro').classList.contains('d-none')) { document.getElementById('forn_novo').value = ''; document.getElementById('forn_preco').value = ''; } });
+  return false;
+}
+function acaoForn(acao, f) {
+  if (acao === 'remover' && !confirm('Remover ' + f + ' dos fornecedores deste produto?')) return;
+  if (acao === 'principal' && !confirm('Tornar ' + f + ' o fornecedor principal? O preço do cadastro passa a ser o dele.')) return;
+  postForn({acao, fornecedor: f});
+}
+document.getElementById('modalForn')?.addEventListener('hidden.bs.modal', () => { if (FORN_MUDOU) location.reload(); });
 
 function toggleNovaCat() {
   const sel = document.getElementById('sel_cat');

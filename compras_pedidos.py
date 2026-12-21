@@ -302,6 +302,11 @@ def init_tables(db):
                  ('obs_baixa', 'TEXT'), ('preco_bruto', 'REAL')):   # preco_bruto = impresso na nota; preco_nf = já com o desconto
         if c not in cols:
             db.execute(f'ALTER TABLE oc_itens ADD COLUMN {c} {t}')
+    # outro fornecedor do produto: preço combinado/cotado com ele e quando foi informado
+    cols = [r[1] for r in db.execute('PRAGMA table_info(oc_forn_extra)').fetchall()]
+    for c, t in (('preco', 'REAL'), ('em', 'TEXT')):
+        if c not in cols:
+            db.execute(f'ALTER TABLE oc_forn_extra ADD COLUMN {c} {t}')
     if 'desconto_nf' not in [r[1] for r in db.execute('PRAGMA table_info(oc_pedidos)').fetchall()]:
         db.execute('ALTER TABLE oc_pedidos ADD COLUMN desconto_nf REAL')
     # separação por PDV: o que já saiu de cada PDV e o que está reservado (pendente) para ele
@@ -422,28 +427,84 @@ def _com_ultimo(db, tipo, prods):
 def _com_fornecedores(db, tipo, prods):
     """Um produto pode ser comprado de vários fornecedores: o do cadastro, os de pedidos já feitos
     e os marcados em oc_forn_extra. p['forns'] = {fornecedor: último preço pago a ele (ou None)}."""
-    pagos, extras, antes = {}, {}, {}
-    for r in db.execute('''SELECT i.ref_id, p.fornecedor, COALESCE(i.preco_nf, i.preco_unit) FROM oc_itens i
+    pagos, extras, antes, quando = {}, {}, {}, {}
+    for r in db.execute('''SELECT i.ref_id, p.fornecedor, COALESCE(i.preco_nf, i.preco_unit),
+                                  COALESCE(p.recebido_em, p.data_pedido, p.criado_em) FROM oc_itens i
                            JOIN oc_pedidos p ON p.id=i.pedido_id
                            WHERE p.tipo=? AND i.ref_id IS NOT NULL AND p.fornecedor!='' ORDER BY p.id, i.id''', (tipo,)):
         d = pagos.setdefault(r[0], {})
         if r[2] is not None or r[1] not in d:
             d[r[1]] = r[2]
-    for r in db.execute('SELECT ref_id, fornecedor FROM oc_forn_extra WHERE tipo=?', (tipo,)):
-        extras.setdefault(r[0], []).append(r[1])
-    for r in db.execute('SELECT ref_id, preco_anterior FROM oc_precos WHERE tipo=? AND preco_anterior IS NOT NULL ORDER BY id DESC', (tipo,)):
-        antes[r[0]] = r[1]      # o mais antigo: preço do cadastro antes das compras
+            quando[(r[0], r[1])] = r[3] or ''
+    for r in db.execute('SELECT ref_id, fornecedor, preco, em FROM oc_forn_extra WHERE tipo=?', (tipo,)):
+        extras.setdefault(r[0], []).append((r[1], r[2], r[3] or ''))
+    for r in db.execute('SELECT ref_id, preco_anterior, preco_novo, fornecedor FROM oc_precos WHERE tipo=? ORDER BY id', (tipo,)):
+        antes.setdefault(r[0], []).append(r)   # mudanças do preço do cadastro, da mais antiga à mais nova
     for p in prods:
         forns = dict(pagos.get(p['id'], {}))
-        for f in extras.get(p['id'], []):
-            forns.setdefault(f, None)
+        for f, preco, em in extras.get(p['id'], []):
+            # preço informado no cadastro do fornecedor vale se for mais novo que a última compra dele
+            if preco is not None and (forns.get(f) is None or em >= quando.get((p['id'], f), '')):
+                forns[f] = preco
+            else:
+                forns.setdefault(f, None)
         padrao = p.get('fornecedor')
         if padrao and forns.get(padrao) is None:
-            # se outro fornecedor já mudou o preço do cadastro, o do padrão é o de antes
-            outros = any(v is not None for k, v in forns.items() if k != padrao)
-            forns[padrao] = antes.get(p['id'], p.get('preco')) if outros else p.get('preco')
+            # se a última mudança do preço do cadastro veio de outro fornecedor, o do principal é
+            # o último que ele mesmo definiu (ou o de antes das compras)
+            forns[padrao] = p.get('preco')
+            hist = antes.get(p['id'], [])
+            igual = lambda a, b: (a or '').strip().upper() == (b or '').strip().upper()
+            if hist and not igual(hist[-1]['fornecedor'], padrao) and p.get('preco') is not None \
+                    and abs((hist[-1]['preco_novo'] or 0) - p['preco']) < 0.005:
+                forns[padrao] = next((h['preco_novo'] for h in reversed(hist) if igual(h['fornecedor'], padrao)),
+                                     hist[0]['preco_anterior'] or p.get('preco'))
         p['forns'] = forns
     return prods
+
+
+def fornecedores_revenda(db, ref_id):
+    """Fornecedores de um produto de revenda: o principal (cadastro), os outros informados à mão
+    e os de pedidos já feitos, com o preço informado e o último preço pago a cada um."""
+    prod = db.execute('SELECT id, nome, unidade, preco, fornecedor FROM estoque_revenda WHERE id=?', (ref_id,)).fetchone()
+    if not prod:
+        return None
+    out = {}
+
+    def linha(f):
+        return out.setdefault(f.strip().upper(), {'fornecedor': f.strip(), 'principal': False, 'extra': False,
+                                                  'preco': None, 'em': None, 'pago': None, 'pago_em': None, 'pedido': None})
+    if prod['fornecedor']:
+        l = linha(prod['fornecedor']); l['principal'] = True; l['preco'] = prod['preco']
+    for r in db.execute("SELECT fornecedor, preco, em FROM oc_forn_extra WHERE tipo='revenda' AND ref_id=?", (ref_id,)):
+        l = linha(r['fornecedor']); l['extra'] = True
+        if not l['principal']:
+            l['preco'], l['em'] = r['preco'], r['em']
+    for r in db.execute("""SELECT p.id, p.fornecedor, COALESCE(i.preco_nf, i.preco_unit) AS pr,
+                                  COALESCE(p.recebido_em, p.data_pedido) AS em
+                           FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
+                           WHERE p.tipo='revenda' AND i.ref_id=? AND p.fornecedor!='' ORDER BY p.id""", (ref_id,)):
+        l = linha(r['fornecedor'])
+        if r['pr'] is not None:
+            l['pago'], l['pago_em'], l['pedido'] = r['pr'], r['em'], r['id']
+    # preço que o Pedido de Revenda usa para cada fornecedor (mesma regra da tela do pedido)
+    forns = _com_fornecedores(db, 'revenda', [dict(prod)])[0]['forns']
+    for k, v in forns.items():
+        if k and k.strip():
+            linha(k)['vale'] = v
+    lst = sorted(out.values(), key=lambda l: (not l['principal'], l['fornecedor'].upper()))
+    return {'id': prod['id'], 'nome': prod['nome'], 'unidade': prod['unidade'], 'fornecedores': lst}
+
+
+def contar_fornecedores(db):
+    """{id do produto de revenda: nº de fornecedores}"""
+    n = {}
+    for r in db.execute("""SELECT id, UPPER(TRIM(fornecedor)) FROM estoque_revenda WHERE pdv='Central' AND COALESCE(fornecedor,'')!=''
+                           UNION SELECT ref_id, UPPER(TRIM(fornecedor)) FROM oc_forn_extra WHERE tipo='revenda'
+                           UNION SELECT i.ref_id, UPPER(TRIM(p.fornecedor)) FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
+                                 WHERE p.tipo='revenda' AND i.ref_id IS NOT NULL AND p.fornecedor!=''"""):
+        n[r[0]] = n.get(r[0], 0) + 1
+    return n
 
 
 def _categorias(db, tipo):
@@ -804,6 +865,79 @@ def register(app, get_db, cafe_insumos=None):
                                tipo=tipo, status=status, ndiv=ndiv, sem_sep=sem_sep, fornecedores=fornecedores,
                                fornecedor=forn, de=de, ate=ate,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
+
+    @app.route('/estoque-revenda/<int:rid>/fornecedores', methods=['GET', 'POST'])
+    def revenda_fornecedores(rid):
+        """Outros fornecedores de um produto de revenda (janela no Estoque Central)."""
+        db = get_db(); init_tables(db)
+        erro = None
+        if request.method == 'POST':
+            f = request.form
+            acao = f.get('acao')
+            forn = (f.get('fornecedor') or '').strip()
+            prod = db.execute('SELECT preco, fornecedor FROM estoque_revenda WHERE id=?', (rid,)).fetchone()
+            existe = db.execute("""SELECT fornecedor FROM oc_forn_extra WHERE tipo='revenda' AND ref_id=?
+                                   AND UPPER(TRIM(fornecedor))=UPPER(?)""", (rid, forn)).fetchone()
+            agora = _agora()
+            if not prod or not forn:
+                erro = 'Informe o fornecedor.'
+            elif acao == 'salvar':
+                preco = _f(f.get('preco'))
+                if preco is not None and preco <= 0:
+                    preco = None
+                if (prod['fornecedor'] or '').strip().upper() == forn.upper():
+                    erro = 'Este já é o fornecedor principal: mude o preço dele na linha do produto.'
+                elif existe:
+                    db.execute("UPDATE oc_forn_extra SET preco=?, em=? WHERE tipo='revenda' AND ref_id=? AND fornecedor=?",
+                               (preco, agora, rid, existe[0]))
+                else:
+                    nomes = {n.upper(): n for n in _forn_oc(db)}
+                    for r in db.execute("SELECT DISTINCT fornecedor FROM estoque_revenda WHERE COALESCE(fornecedor,'')!=''"):
+                        nomes.setdefault(r[0].strip().upper(), r[0].strip())
+                    forn = nomes.get(forn.upper(), forn)   # mesmo nome já usado nos pedidos
+                    db.execute("INSERT INTO oc_forn_extra (tipo, ref_id, fornecedor, preco, em) VALUES ('revenda',?,?,?,?)",
+                               (rid, forn, preco, agora))
+            elif acao == 'remover':
+                db.execute("DELETE FROM oc_forn_extra WHERE tipo='revenda' AND ref_id=? AND UPPER(TRIM(fornecedor))=UPPER(?)",
+                           (rid, forn))
+            elif acao == 'principal':
+                info = fornecedores_revenda(db, rid)
+                l = next((x for x in info['fornecedores'] if x['fornecedor'].upper() == forn.upper()), None)
+                if not l or l['principal']:
+                    erro = 'Fornecedor não encontrado.'
+                else:
+                    p0 = next((x for x in info['fornecedores'] if x['principal']), None)
+                    antigo = p0.get('vale') if p0 and p0.get('vale') is not None else prod['preco']
+                    if prod['fornecedor']:
+                        # o principal de antes vira "outro fornecedor", com o preço que tinha
+                        db.execute("DELETE FROM oc_forn_extra WHERE tipo='revenda' AND ref_id=? AND UPPER(TRIM(fornecedor))=UPPER(?)",
+                                   (rid, prod['fornecedor'].strip()))
+                        db.execute("""INSERT OR REPLACE INTO oc_forn_extra (tipo, ref_id, fornecedor, preco, em)
+                                      VALUES ('revenda',?,?,?,?)""", (rid, prod['fornecedor'].strip(), antigo, agora))
+                    db.execute("DELETE FROM oc_forn_extra WHERE tipo='revenda' AND ref_id=? AND UPPER(TRIM(fornecedor))=UPPER(?)",
+                               (rid, l['fornecedor']))
+                    novo = l.get('vale') if l.get('vale') is not None else (l['preco'] if l['preco'] is not None else l['pago'])
+                    if novo is None:
+                        novo = prod['preco']
+                    db.execute('UPDATE estoque_revenda SET fornecedor=? WHERE id=?', (l['fornecedor'], rid))
+                    if novo is not None:
+                        if prod['preco'] is None or abs(novo - prod['preco']) >= 0.005:
+                            db.execute("""INSERT INTO historico_precos_revenda (produto_id, preco_anterior, preco_novo, fornecedor)
+                                          VALUES (?,?,?,?)""", (rid, prod['preco'], novo, l['fornecedor']))
+                            db.execute('UPDATE estoque_revenda SET preco=? WHERE nome=(SELECT nome FROM estoque_revenda WHERE id=?)',
+                                       (novo, rid))
+                        # marca de quem é o preço do cadastro agora
+                        db.execute("""INSERT INTO oc_precos (tipo, ref_id, nome, unidade, preco_anterior, preco_novo, fornecedor,
+                                      pedido_id, origem, em) VALUES ('revenda',?,?,?,?,?,?,NULL,'fornecedor principal',?)""",
+                                   (rid, info['nome'], info['unidade'], prod['preco'], novo, l['fornecedor'], agora))
+            if not erro:
+                db.commit()
+        info = fornecedores_revenda(db, rid)
+        db.close()
+        if not info:
+            return jsonify(erro='Produto não encontrado.'), 404
+        info['erro'] = erro
+        return jsonify(info)
 
     @app.route('/compras-pedidos/novo/<tipo>', methods=['GET', 'POST'])
     def oc_novo(tipo):

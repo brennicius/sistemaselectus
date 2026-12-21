@@ -3116,6 +3116,19 @@ def estoque_pdv(pdv):
         "SELECT * FROM estoque_revenda WHERE (ativo=1 OR ?) AND pdv=? ORDER BY categoria COLLATE NOCASE, nome COLLATE NOCASE",
         (pdv == 'central', pdv_label)
     ).fetchall()
+    n_forn = {}
+    if pdv == 'central':
+        import compras_pedidos as _ocp
+        _ocp.init_tables(db)
+        n_forn = _ocp.contar_fornecedores(db)
+    forn_todos = []
+    if pdv == 'central':
+        vistos = {}
+        for r in db.execute('''SELECT fornecedor FROM oc_pedidos UNION ALL SELECT fornecedor FROM estoque_revenda
+                               UNION ALL SELECT fornecedor FROM oc_forn_extra'''):
+            if r[0] and r[0].strip():
+                vistos.setdefault(r[0].strip().upper(), r[0].strip())
+        forn_todos = sorted(vistos.values(), key=str.upper)
     db.close()
 
     from collections import OrderedDict
@@ -3127,7 +3140,8 @@ def estoque_pdv(pdv):
     cats = list(itens_por_cat.keys())
     itens = [dict(r) for r in rows]
     return render_template('estoque_revenda.html', itens=itens, itens_por_cat=itens_por_cat, cats=cats,
-                           pdv=pdv, pdv_label=pdv_label, pdv_color=pdv_color)
+                           pdv=pdv, pdv_label=pdv_label, pdv_color=pdv_color, n_forn=n_forn,
+                           fornecedores_todos=forn_todos)
 
 
 @app.route('/estoque-consolidado')
