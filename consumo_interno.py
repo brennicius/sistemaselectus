@@ -1,4 +1,4 @@
-"""Consumo interno: baixa de produtos do Estoque Central (revenda e insumos) usados pela própria equipe.
+"""Baixa de estoque: produtos do Estoque Central (revenda e insumos) que saem por avaria ou consumo interno.
 
 Revenda que veio por pedido de compra: a baixa é abatida do saldo livre das notas (mais antiga primeiro),
 como se fosse lançada na coluna "Consumo interno" da separação, para o quadro "Sem planejado" e a
@@ -12,6 +12,11 @@ from flask import render_template, request, redirect, url_for, flash
 import compras_pedidos as oc
 
 TOL = 0.005
+MOTIVOS = ('Consumo interno', 'Avaria')
+
+
+def _coluna(motivo):
+    return 'qtd_avaria' if motivo == 'Avaria' else 'qtd_consumo'
 
 
 def _f(v):
@@ -73,12 +78,13 @@ def _alocar(db, livres, ref_id, qtd, cid, quem, motivo, agora):
         if q <= TOL:
             continue
         rodada = db.execute('SELECT COALESCE(MAX(rodada),0)+1 FROM oc_sep_log WHERE item_id=?', (n['item_id'],)).fetchone()[0]
-        db.execute('''UPDATE oc_itens SET qtd_consumo=ROUND(COALESCE(qtd_consumo,0)+?,4),
+        col = _coluna(motivo)
+        db.execute(f'''UPDATE oc_itens SET {col}=ROUND(COALESCE({col},0)+?,4),
                       obs_baixa=TRIM(COALESCE(obs_baixa||' · ','')||?) WHERE id=?''',
-                   (q, f'Consumo interno #{cid}' + (f': {motivo}' if motivo else ''), n['item_id']))
+                   (q, f'Baixa de estoque #{cid}: {motivo}', n['item_id']))
         db.execute('''INSERT INTO oc_sep_log (pedido_id, item_id, rodada, destino, qtd, por, em, obs)
-                      VALUES (?,?,?,'Consumo interno',?,?,?,?)''',
-                   (n['id'], n['item_id'], rodada, q, quem, agora, f'Consumo interno #{cid}'))
+                      VALUES (?,?,?,?,?,?,?,?)''',
+                   (n['id'], n['item_id'], rodada, motivo, q, quem, agora, f'Baixa de estoque #{cid}'))
         aloc.append([n['item_id'], q])
         resto = round(resto - q, 4)
     return aloc
@@ -96,16 +102,23 @@ def _mes_seguinte(mes):
 
 def register(app, get_db):
 
-    @app.route('/consumo-interno', methods=['GET', 'POST'])
+    @app.route('/consumo-interno')
+    def consumo_interno_antigo():
+        return redirect(url_for('consumo_interno', **request.args))
+
+    @app.route('/baixa-estoque', methods=['GET', 'POST'])
     def consumo_interno():
         db = get_db(); oc.init_tables(db); init_tables(db)
         if request.method == 'POST':
             f = request.form
             quem = (f.get('quem') or '').strip()
-            motivo = (f.get('motivo') or '').strip() or None
+            motivo = (f.get('motivo') or '').strip()
             data = (f.get('data') or '').strip() or datetime.now().strftime('%Y-%m-%d')
             if not quem:
-                db.close(); flash('Informe quem retirou os produtos.', 'danger')
+                db.close(); flash('Informe quem está lançando a baixa.', 'danger')
+                return redirect(url_for('consumo_interno'))
+            if motivo not in MOTIVOS:
+                db.close(); flash('Escolha o motivo da baixa: Avaria ou Consumo interno.', 'danger')
                 return redirect(url_for('consumo_interno'))
             prods, livres = _produtos(db)
             por_k = {p['k']: p for p in prods}
@@ -139,7 +152,7 @@ def register(app, get_db):
                     acima.append(f'{p["nome"]} (estoque {p["estoque"]:g})')
             if erros:
                 db.close()
-                flash('Nada foi lançado. ' + '; '.join(erros) + '. Para usar o planejado, diminua o PDV na separação da nota.', 'danger')
+                flash('Nada foi lançado. ' + '; '.join(erros) + '. Para baixar o planejado, diminua o PDV na separação da nota.', 'danger')
                 return redirect(url_for('consumo_interno'))
             if acima and not f.get('acima'):
                 db.close()
@@ -169,11 +182,11 @@ def register(app, get_db):
                     db.execute('UPDATE insumos SET estoque_central=? WHERE id=?', (n1, p['id']))
                     db.execute('''INSERT INTO insumo_ajuste_log (insumo_id, data, estoque_cozinha_antes, estoque_central_antes,
                                   estoque_cozinha_depois, estoque_central_depois, obs) VALUES (?,?,?,?,?,?,?)''',
-                               (p['id'], data, c0, n0, c0, n1, f'Consumo interno #{cid}' + (f': {motivo}' if motivo else '')))
+                               (p['id'], data, c0, n0, c0, n1, f'Baixa de estoque #{cid}: {motivo}'))
                 total += q * (p['custo'] or 0)
             db.commit(); db.close()
             rs = f'{total:,.2f}'.replace(',', 'X').replace('.', ',').replace('X', '.')
-            flash(f'Consumo interno lançado: {len(linhas)} produto(s), R$ {rs} em custo. Já saiu do Estoque Central.', 'success')
+            flash(f'Baixa de estoque lançada ({motivo}): {len(linhas)} produto(s), R$ {rs} em custo. Já saiu do Estoque Central.', 'success')
             return redirect(url_for('consumo_interno', mes=data[:7]))
 
         mes = request.args.get('mes') or datetime.now().strftime('%Y-%m')
@@ -186,14 +199,16 @@ def register(app, get_db):
                                                ORDER BY data DESC, id DESC''', (mes,)).fetchall()]
         for l in lanc:
             l['fonte'] = 'tela'
-        # consumo lançado direto na separação das notas
-        for r in db.execute('''SELECT l.em, l.qtd, l.por, l.obs, l.pedido_id, i.nome, i.unidade, i.preco_nf, i.preco_unit
+        # avaria e consumo lançados direto na separação das notas
+        for r in db.execute('''SELECT l.em, l.qtd, l.por, l.obs, l.destino, l.pedido_id, i.nome, i.unidade, i.preco_nf, i.preco_unit
                                FROM oc_sep_log l JOIN oc_itens i ON i.id=l.item_id
-                               WHERE l.destino='Consumo interno' AND COALESCE(l.obs,'') NOT LIKE 'Consumo interno #%'
+                               WHERE l.destino IN ('Consumo interno','Avaria')
+                                 AND COALESCE(l.obs,'') NOT LIKE 'Consumo interno #%'
+                                 AND COALESCE(l.obs,'') NOT LIKE 'Baixa de estoque #%'
                                  AND substr(l.em,1,7)=?''', (mes,)).fetchall():
             lanc.append({'fonte': 'nota', 'data': r['em'][:10], 'em': r['em'], 'nome': r['nome'], 'unidade': r['unidade'],
                          'qtd': r['qtd'], 'baixado': r['qtd'], 'custo_unit': r['preco_nf'] if r['preco_nf'] is not None else r['preco_unit'],
-                         'motivo': r['obs'], 'quem': r['por'], 'pedido_id': r['pedido_id']})
+                         'motivo': r['destino'], 'detalhe': r['obs'], 'quem': r['por'], 'pedido_id': r['pedido_id']})
         lanc.sort(key=lambda l: (l['data'], l['em']), reverse=True)
         resumo = {}
         for l in lanc:
@@ -204,12 +219,13 @@ def register(app, get_db):
             g['sem_custo'] = g['sem_custo'] or l['custo'] is None
         resumo = sorted(resumo.values(), key=lambda g: -g['custo'])
         total = sum(l['custo'] or 0 for l in lanc)
+        por_motivo = {m: sum(l['custo'] or 0 for l in lanc if (l['motivo'] or 'Consumo interno') == m) for m in MOTIVOS}
         db.close()
-        return render_template('consumo_interno.html', prods=prods, lanc=lanc, resumo=resumo, total=total, mes=mes,
+        return render_template('consumo_interno.html', prods=prods, lanc=lanc, resumo=resumo, total=total, mes=mes, MOTIVOS=MOTIVOS, por_motivo=por_motivo,
                                mes_ant=_mes_anterior(mes), mes_seg=_mes_seguinte(mes),
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
-    @app.route('/consumo-interno/<int:cid>/excluir', methods=['POST'])
+    @app.route('/baixa-estoque/<int:cid>/excluir', methods=['POST'])
     def consumo_interno_excluir(cid):
         db = get_db(); oc.init_tables(db); init_tables(db)
         c = db.execute('SELECT * FROM consumo_interno WHERE id=? AND excluido_em IS NULL', (cid,)).fetchone()
@@ -221,19 +237,21 @@ def register(app, get_db):
             return redirect(url_for('consumo_interno', mes=c['data'][:7]))
         agora = datetime.now().strftime('%Y-%m-%d %H:%M')
         devolver = c['baixado'] or 0
+        motivo = c['motivo'] if c['motivo'] in MOTIVOS else 'Consumo interno'
+        col = _coluna(motivo)
         if c['origem'] == 'revenda':
             for iid, q in json.loads(c['alocacao'] or '[]'):
                 it = db.execute('SELECT pedido_id FROM oc_itens WHERE id=?', (iid,)).fetchone()
                 if not it:
                     devolver -= q   # a nota foi excluída e já tirou este produto do estoque
                     continue
-                db.execute('''UPDATE oc_itens SET qtd_consumo=NULLIF(ROUND(COALESCE(qtd_consumo,0)-?,4),0),
+                db.execute(f'''UPDATE oc_itens SET {col}=NULLIF(ROUND(COALESCE({col},0)-?,4),0),
                               obs_baixa=REPLACE(obs_baixa, ?, ?) WHERE id=?''',
-                           (q, f'Consumo interno #{cid}', f'Consumo interno #{cid} (desfeito)', iid))
+                           (q, f'Baixa de estoque #{cid}', f'Baixa de estoque #{cid} (desfeita)', iid))
                 rodada = db.execute('SELECT COALESCE(MAX(rodada),0)+1 FROM oc_sep_log WHERE item_id=?', (iid,)).fetchone()[0]
                 db.execute('''INSERT INTO oc_sep_log (pedido_id, item_id, rodada, destino, qtd, por, em, obs)
-                              VALUES (?,?,?,'Consumo interno',?,?,?,?)''',
-                           (it['pedido_id'], iid, rodada, -q, quem, agora, f'Consumo interno #{cid} desfeito'))
+                              VALUES (?,?,?,?,?,?,?,?)''',
+                           (it['pedido_id'], iid, rodada, motivo, -q, quem, agora, f'Baixa de estoque #{cid} desfeita'))
             if devolver > TOL:
                 db.execute('UPDATE estoque_revenda SET estoque_atual=ROUND(COALESCE(estoque_atual,0)+?,4) WHERE id=?',
                            (devolver, c['ref_id']))
@@ -245,8 +263,8 @@ def register(app, get_db):
                 db.execute('UPDATE insumos SET estoque_central=? WHERE id=?', (n1, c['ref_id']))
                 db.execute('''INSERT INTO insumo_ajuste_log (insumo_id, data, estoque_cozinha_antes, estoque_central_antes,
                               estoque_cozinha_depois, estoque_central_depois, obs) VALUES (?,?,?,?,?,?,?)''',
-                           (c['ref_id'], agora[:10], c0, n0, c0, n1, f'Consumo interno #{cid} desfeito'))
+                           (c['ref_id'], agora[:10], c0, n0, c0, n1, f'Baixa de estoque #{cid} desfeita'))
         db.execute('UPDATE consumo_interno SET excluido_em=?, excluido_por=? WHERE id=?', (agora, quem, cid))
         db.commit(); db.close()
-        flash(f'Lançamento desfeito: {c["nome"]} voltou para o Estoque Central.', 'success')
+        flash(f'Baixa desfeita: {c["nome"]} voltou para o Estoque Central.', 'success')
         return redirect(url_for('consumo_interno', mes=c['data'][:7]))

@@ -22,8 +22,8 @@ ORIGENS = {
     'requisicao_consumo_excluir': 'Consumo excluído',
     'nf_manual': 'Nota fiscal',
     'nf_confirmar': 'Nota fiscal',
-    'consumo_interno': 'Consumo interno',
-    'consumo_interno_excluir': 'Consumo interno desfeito',
+    'consumo_interno': 'Baixa de estoque',
+    'consumo_interno_excluir': 'Baixa de estoque desfeita',
 }
 
 _GATILHO = '''
