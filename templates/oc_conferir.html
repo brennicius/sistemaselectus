@@ -3,8 +3,8 @@
 {% block content %}
 <div class="page-header">
   <h1><i class="bi bi-clipboard-check me-2"></i>Conferir entrega · pedido #{{ ped.id }} · {{ ped.fornecedor }}</h1>
-  <p class="mb-0">Digite o que <strong>chegou de fato</strong> e o preço que está na nota. Se estiver igual ao pedido, é só deixar como está.
-  Se o fornecedor deu <strong>desconto na nota</strong>, digite o preço impresso em cada produto e o desconto no fim da lista.
+  <p class="mb-0">Copie o que está na nota: a quantidade que <strong>chegou de fato</strong> e o <strong>preço unitário impresso</strong>. Se estiver igual ao pedido, é só deixar como está.
+  O preço unitário veio diferente? Digite o da nota mesmo assim e, no fim da lista, o <strong>desconto</strong> que estiver nela: o sistema diz se compensa.
   Ao confirmar, a mercadoria entra no estoque {{ 'da Cozinha/Central' if ped.tipo == 'insumos' else ('de café da Central' if ped.tipo == 'cafe' else 'Central') }} e as diferenças vão para revisão do comprador.</p>
 </div>
 
@@ -13,6 +13,8 @@
 #tconf thead th.th-nf{background:#ffc107;color:#212529}
 #tconf input.nf{background:#fff3cd;border-color:#ffc107;font-weight:600}
 #tconf input.nf.is-invalid{background:#ffe08a}
+#tconf input.nf.compensado{background:#d1e7dd;border-color:#198754}
+#tconf .obs-preco{line-height:1.2;margin-top:2px}
 #tconf tr.ok td{background:#e6f4ea}
 #tconf .tick{width:1.4em;height:1.4em;cursor:pointer}
 </style>
@@ -59,7 +61,8 @@
                  data-ref="{{ it.qtd_pedida }}" value="{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }}" aria-label="Quantidade que chegou de {{ it.nome }}"></td>
       <td><input name="preco_{{ it.id }}" class="form-control form-control-sm text-end chk nf" inputmode="decimal"
                  data-ref="{{ it.preco_unit if it.preco_unit is not none else '' }}"
-                 value="{{ ('%.2f'|format(it.preco_unit)).replace('.', ',') if it.preco_unit is not none else '' }}" aria-label="Preço na nota de {{ it.nome }}"></td>
+                 value="{{ ('%.2f'|format(it.preco_unit)).replace('.', ',') if it.preco_unit is not none else '' }}" aria-label="Preço na nota de {{ it.nome }}">
+          <div class="small text-end obs-preco"></div></td>
       {% if ped.tipo == 'revenda' %}
       <td><input name="pack_{{ it.id }}" class="form-control form-control-sm text-end pk" inputmode="numeric"
                  value="{{ ('%g'|format(it.pack)).replace('.', ',') if it.pack else '' }}" aria-label="Unidades por pack de {{ it.nome }}">
@@ -136,6 +139,7 @@ document.querySelectorAll('#tconf .pk').forEach(pk => {
 });
 // Fechamento da nota: produtos - desconto x total pelo preço do pedido (nas quantidades que chegaram)
 const brl = v => v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+let soDesconto = false;
 function fecha() {
   let b = 0, p = 0, p2 = 0, sem = false;
   document.querySelectorAll('#tconf tbody tr').forEach(tr => {
@@ -147,8 +151,22 @@ function fecha() {
   const bate = !sem && Math.min(Math.abs(n - p), Math.abs(n - p2)) <= 0.05, c = document.getElementById('t-dif');
   document.getElementById('t-bruto').textContent = brl(b); document.getElementById('t-nota').textContent = brl(n);
   document.getElementById('t-ped').textContent = brl(p);
+  let maior = false;
+  document.querySelectorAll('#tconf tbody tr').forEach(tr => {
+    const i = tr.querySelector('[name^="preco_"]'), o = tr.querySelector('.obs-preco');
+    const q = num(tr.querySelector('[name^="rec_"]').value) || 0, u = num(i.dataset.ref), v = num(i.value);
+    const dif = q > 0 && u !== null && v !== null && Math.abs(v - u) > 0.005, comp = dif && d > 0 && bate;
+    if (dif && v > u) maior = true;
+    i.classList.toggle('is-invalid', dif && !comp); i.classList.toggle('compensado', comp);
+    o.className = 'small text-end obs-preco ' + (comp ? 'text-success' : 'text-danger');
+    o.textContent = !dif ? '' : comp ? '✔ o desconto compensa' : (v > u ? '+' : '') + brl(v - u) + ' por un.';
+  });
+  soDesconto = d > 0 && !maior;
   c.className = 'fw-semibold ' + (bate ? 'text-success' : 'text-danger');
-  c.textContent = bate ? '✔ Bate com o pedido' : sem ? 'Há produto sem preço no pedido' : 'Diferença: ' + (n > p ? '+' : '') + brl(n - p);
+  c.textContent = bate ? (d > 0 ? '✔ Bate com o pedido: o desconto compensa o preço maior' : '✔ Bate com o pedido')
+    : soDesconto ? 'Há desconto, mas nenhum preço maior que o do pedido. Digite nos campos amarelos os preços impressos na nota.'
+    : sem ? 'Há produto sem preço no pedido'
+    : 'Diferença: ' + (n > p ? '+' : '') + brl(n - p) + (n > p && !d ? '. A nota tem desconto? Digite no campo ao lado.' : '');
 }
 document.getElementById('frmconf').addEventListener('input', fecha); fecha();
 const fmt = v => String(Math.round(v * 1000) / 1000).replace('.', ',');
@@ -191,6 +209,7 @@ document.getElementById('frmconf').addEventListener('submit', e => {
       ? 'Dar entrada só no que chegou e deixar pendente, em um novo pedido:\n\n' + resto.join('\n') + '\n\nConfirmar?'
       : 'Chegou tudo, não há restante. Confirmar a entrada?';
   }
+  if (soDesconto) pergunta = 'ATENÇÃO: há desconto, mas nenhum preço da nota está maior que o do pedido.\n\nSe os preços impressos são maiores, cancele e digite-os. Se confirmar assim, os produtos ficam no cadastro com preço MENOR que o do pedido.\n\n' + pergunta;
   if (!confirm(pergunta)) e.preventDefault();
 });
 </script>
