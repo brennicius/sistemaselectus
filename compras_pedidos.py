@@ -146,6 +146,35 @@ def _dividir(total, partes):
     return got
 
 
+def _precos_com_desconto(linhas, desconto):
+    """linhas = [(qtd recebida, preço do pedido, preço impresso na nota)]. Devolve o preço final de cada uma.
+    Se nota - desconto = pedido, vale o preço do pedido. Senão, o desconto abate primeiro o que veio
+    mais caro que o pedido e o que sobrar é repartido por valor entre os produtos."""
+    final = [b for _, _, b in linhas]
+    if not desconto or desconto <= 0:
+        return final
+    val = [i for i, (q, _, b) in enumerate(linhas) if q > 0 and b]
+    bruto = sum(linhas[i][0] * linhas[i][2] for i in val)
+    if not bruto:
+        return final
+    if all(linhas[i][1] for i in val):
+        for ref in (lambda u: u, lambda u: round(u, 2)):    # a tela mostra o preço do pedido com 2 casas
+            if abs(bruto - desconto - sum(linhas[i][0] * ref(linhas[i][1]) for i in val)) <= 0.05:
+                return [linhas[i][1] if i in val else b for i, b in enumerate(final)]
+    tot = [linhas[i][0] * linhas[i][2] for i in val]
+    exc = [max(linhas[i][0] * (linhas[i][2] - linhas[i][1]), 0)
+           if linhas[i][1] and linhas[i][2] - linhas[i][1] > TOL else 0 for i in val]
+    usa = min(desconto, sum(exc))
+    if usa > 0:
+        tot = [t - e * usa / sum(exc) for t, e in zip(tot, exc)]
+    resto = desconto - usa
+    if resto > 0 and sum(tot) > 0:
+        tot = [t - t * resto / sum(tot) for t in tot]
+    for i, t in zip(val, tot):
+        final[i] = round(max(t, 0) / linhas[i][0], 6)
+    return final
+
+
 def _separar_restante(db, ped, itens, chegou, quem, agora):
     """2ª nota: o que não veio vai para um novo pedido "aguardando entrega"; este fica só com o que chegou.
     Devolve o número do novo pedido (ou None se não sobrou nada)."""
@@ -270,9 +299,11 @@ def init_tables(db):
         db.execute('ALTER TABLE oc_itens ADD COLUMN destino_entrada TEXT')
     # separação por produto (parcial): quando/quem separou, avaria e consumo interno baixados da Central
     for c, t in (('sep_em', 'TEXT'), ('sep_por', 'TEXT'), ('qtd_avaria', 'REAL'), ('qtd_consumo', 'REAL'),
-                 ('obs_baixa', 'TEXT')):
+                 ('obs_baixa', 'TEXT'), ('preco_bruto', 'REAL')):   # preco_bruto = impresso na nota; preco_nf = já com o desconto
         if c not in cols:
             db.execute(f'ALTER TABLE oc_itens ADD COLUMN {c} {t}')
+    if 'desconto_nf' not in [r[1] for r in db.execute('PRAGMA table_info(oc_pedidos)').fetchall()]:
+        db.execute('ALTER TABLE oc_pedidos ADD COLUMN desconto_nf REAL')
     # separação por PDV: o que já saiu de cada PDV e o que está reservado (pendente) para ele
     cols = [r[1] for r in db.execute('PRAGMA table_info(oc_distrib)').fetchall()]
     for c, t in (('qtd_reservada', 'REAL'), ('sep_em', 'TEXT'), ('sep_por', 'TEXT')):
@@ -411,6 +442,7 @@ def _carregar(db, pid):
         d['total_nf'] = (None if d['qtd_recebida'] is None else
                          (d['qtd_recebida'] or 0) * (d['preco_nf'] if d['preco_nf'] is not None
                                                      else (d['preco_unit'] or 0)))
+        d['bruto'] = d['preco_bruto'] if d['preco_bruto'] is not None else d['preco_nf']
         d['div_qtd'] = d['qtd_recebida'] is not None and abs((d['qtd_recebida'] or 0) - d['qtd_pedida']) > TOL
         d['div_preco'] = (d['preco_nf'] is not None and d['preco_unit'] is not None
                           and abs(d['preco_nf'] - d['preco_unit']) > TOL)
@@ -932,6 +964,37 @@ def register(app, get_db, cafe_insumos=None):
         flash(f'Nº da nota fiscal salvo: {nf}.' if nf else 'Nº da nota fiscal apagado.', 'success')
         return redirect(url_for('oc_ver', pid=pid))
 
+    @app.route('/compras-pedidos/<int:pid>/desconto', methods=['POST'])
+    def oc_salvar_desconto(pid):
+        """Desconto lançado (ou corrigido) depois da conferência: refaz o preço final de cada produto."""
+        db = get_db(); init_tables(db)
+        ped, itens = _carregar(db, pid)
+        volta = redirect(url_for('oc_ver', pid=pid))
+        if not ped or ped['status'] == 'aberto':
+            db.close(); return volta
+        desconto = max(_f(request.form.get('desconto_nf')) or 0, 0)
+        brutos = [(it['qtd_recebida'] or 0, it['preco_unit'],
+                   it['preco_bruto'] if it['preco_bruto'] is not None else it['preco_nf']) for it in itens]
+        if desconto and desconto >= sum(q * (b or 0) for q, _, b in brutos):
+            db.close()
+            flash('O desconto não pode ser maior que o total da nota.', 'danger')
+            return volta
+        for it, (_, _, bruto), p in zip(itens, brutos, _precos_com_desconto(brutos, desconto)):
+            db.execute('UPDATE oc_itens SET preco_nf=?, preco_bruto=? WHERE id=?', (p, bruto, it['id']))
+            # só corrige o cadastro se o preço de lá ainda for o desta nota (não mexe se já houve compra mais nova)
+            atual = _preco_cadastro(db, ped['tipo'], it['ref_id'])[0] if it['ref_id'] else None
+            if atual is not None and it['preco_nf'] is not None and abs(atual - it['preco_nf']) < TOL:
+                _registrar_preco(db, ped['tipo'], it['ref_id'], it['nome'], it['unidade'], p, ped['fornecedor'], pid,
+                                 'desconto na nota')
+        db.execute('UPDATE oc_pedidos SET desconto_nf=? WHERE id=?', (desconto or None, pid))
+        db.commit()
+        n = sum(1 for it in _carregar(db, pid)[1] if it['div_preco'])
+        db.close()
+        flash(('Desconto da nota salvo. ' if desconto else 'Desconto da nota retirado. ')
+              + (f'{n} produto(s) ainda com preço diferente do pedido.' if n else 'Os preços batem com o pedido.'),
+              'warning' if n else 'success')
+        return volta
+
     @app.route('/compras-pedidos/<int:pid>/desfazer-recebimento', methods=['POST'])
     def oc_desfazer_recebimento(pid):
         """Quem conferiu se enganou: tira a entrada do estoque e o pedido volta a 'Aguardando entrega'."""
@@ -983,11 +1046,11 @@ def register(app, get_db, cafe_insumos=None):
                                         for it in itens]}, ensure_ascii=False)
         db.execute('INSERT INTO oc_historico (pedido_id, evento, por, motivo, detalhe, em) VALUES (?,?,?,?,?,?)',
                    (pid, 'Recebimento desfeito', quem, motivo or None, detalhe, agora))
-        db.execute('''UPDATE oc_itens SET qtd_recebida=NULL, preco_nf=NULL, obs_conf=NULL, destino_entrada=NULL,
+        db.execute('''UPDATE oc_itens SET qtd_recebida=NULL, preco_nf=NULL, preco_bruto=NULL, obs_conf=NULL, destino_entrada=NULL,
                       revisado=0, revisado_em=NULL, obs_revisao=NULL WHERE pedido_id=?''', (pid,))
         db.execute('UPDATE oc_distrib SET qtd_separada=NULL WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
         db.execute('''UPDATE oc_pedidos SET status='aberto', recebido_por=NULL, recebido_em=NULL,
-                      obs_recebimento=NULL WHERE id=?''', (pid,))
+                      obs_recebimento=NULL, desconto_nf=NULL WHERE id=?''', (pid,))
         db.commit(); db.close()
         flash(f'Recebimento do pedido #{pid} desfeito: a entrada saiu do estoque e o pedido voltou para "Aguardando entrega".', 'success')
         return redirect(url_for('oc_ver', pid=pid))
@@ -1070,19 +1133,26 @@ def register(app, get_db, cafe_insumos=None):
                     db.close()
                     flash('Nada foi marcado como chegado: informe o que veio nesta nota.', 'danger')
                     return redirect(url_for('oc_conferir', pid=pid))
+            desconto = max(_f(f.get('desconto_nf')) or 0, 0)
+            brutos = []
             for it in itens:
+                p = _f(f.get(f'preco_{it["id"]}'))
+                brutos.append((_f(f.get(f'rec_{it["id"]}')) or 0, it['preco_unit'], p if p is not None else it['preco_unit']))
+            if desconto and desconto >= sum(q * (b or 0) for q, _, b in brutos):
+                db.close()
+                flash('O desconto não pode ser maior que o total da nota.', 'danger')
+                return redirect(url_for('oc_conferir', pid=pid))
+            finais = _precos_com_desconto(brutos, desconto)
+            for it, (q, _, bruto), p in zip(itens, brutos, finais):
                 if parcial and chegou[it['id']] <= TOL:
                     continue    # fica inteiro para a próxima nota
-                q = _f(f.get(f'rec_{it["id"]}'))
-                p = _f(f.get(f'preco_{it["id"]}'))
-                q = 0 if q is None else q
                 dest_txt = None
                 if it['id'] in destinos_ent:
                     qc, qn = destinos_ent[it['id']]
                     dest_txt = ('Cozinha' if qn <= TOL else 'Central' if qc <= TOL
                                 else f'Cozinha {qc:g} / Central {qn:g}'.replace('.', ','))
-                db.execute('UPDATE oc_itens SET qtd_recebida=?, preco_nf=?, obs_conf=?, destino_entrada=? WHERE id=?',
-                           (q, p if p is not None else it['preco_unit'],
+                db.execute('UPDATE oc_itens SET qtd_recebida=?, preco_nf=?, preco_bruto=?, obs_conf=?, destino_entrada=? WHERE id=?',
+                           (q, p, bruto,
                             f.get(f'obs_{it["id"]}', '').strip() or None, dest_txt, it['id']))
                 _entrada_estoque(db, ped, it, q, agora, destinos_ent.get(it['id']))
             if ped['tipo'] == 'revenda':
@@ -1095,9 +1165,9 @@ def register(app, get_db, cafe_insumos=None):
             if novo:
                 flash(f'O que não veio ficou no pedido #{novo}, aguardando a outra nota.', 'info')
             db.execute('''UPDATE oc_pedidos SET status='recebido', recebido_por=?, recebido_em=?,
-                          nf_numero=?, obs_recebimento=? WHERE id=?''',
+                          nf_numero=?, obs_recebimento=?, desconto_nf=? WHERE id=?''',
                        (quem, agora, f.get('nf_numero', '').strip() or None,
-                        f.get('obs_recebimento', '').strip() or None, pid))
+                        f.get('obs_recebimento', '').strip() or None, desconto or None, pid))
             db.commit()
             _, novos = _carregar(db, pid)
             db.close()

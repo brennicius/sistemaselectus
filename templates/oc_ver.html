@@ -36,6 +36,13 @@
   <input id="nf_numero" name="nf_numero" class="form-control form-control-sm" style="max-width:180px" value="{{ ped.nf_numero or '' }}" placeholder="ex.: 123456">
   <button class="btn btn-sm btn-outline-primary">Salvar NF</button>
 </form>
+{% if ped.status != 'aberto' %}
+<form method="post" action="{{ url_for('oc_salvar_desconto', pid=ped.id) }}" class="d-flex align-items-center gap-2 mb-2 flex-wrap">
+  <label for="desconto_nf" class="fw-semibold small mb-0"><i class="bi bi-tag me-1"></i>Desconto na nota (R$)</label>
+  <input id="desconto_nf" name="desconto_nf" class="form-control form-control-sm text-end" style="max-width:120px" inputmode="decimal" value="{{ ('%.2f'|format(ped.desconto_nf)).replace('.', ',') if ped.desconto_nf else '' }}" placeholder="0,00">
+  <button class="btn btn-sm btn-outline-primary">Salvar desconto</button>
+</form>
+{% endif %}
 <form method="post" action="{{ url_for('oc_nf_enviar', pid=ped.id) }}" enctype="multipart/form-data" class="d-flex align-items-center gap-2 mb-2 flex-wrap d-print-none">
   <label for="arquivo" class="fw-semibold small mb-0"><i class="bi bi-paperclip me-1"></i>Arquivo da nota</label>
   <input id="arquivo" type="file" name="arquivo" multiple required accept=".pdf,.jpg,.jpeg,.png,.webp,.xml" class="form-control form-control-sm" style="max-width:340px">
@@ -72,9 +79,9 @@
     {% if rec %}<th class="text-end">Qtd recebida</th><th class="text-end">Preço NF</th><th class="text-end">Total NF</th>{% endif %}
   </tr></thead>
   <tbody>
-  {% set ns = namespace(tp=0, tn=0) %}
+  {% set ns = namespace(tp=0, tn=0, tb=0) %}
   {% for it in itens %}
-    {% set ns.tp = ns.tp + it.total_pedido %}{% set ns.tn = ns.tn + (it.total_nf or 0) %}
+    {% set ns.tp = ns.tp + it.total_pedido %}{% set ns.tn = ns.tn + (it.total_nf or 0) %}{% set ns.tb = ns.tb + (it.qtd_recebida or 0) * (it.bruto or 0) %}
     <tr class="{{ 'table-danger' if (it.div_qtd or it.div_preco) and not it.revisado else '' }}">
       <td class="fw-semibold">{{ it.nome }}{% if it.destino_entrada %}<div class="small text-success fw-normal"><i class="bi bi-box-arrow-in-down"></i> Entrada: {{ it.destino_entrada }}</div>{% endif %}{% if it.obs_conf %}<div class="small text-muted">{{ it.obs_conf }}</div>{% endif %}</td>
       <td>{{ it.unidade or '' }}</td>
@@ -89,7 +96,8 @@
       <td class="text-end">{{ it.total_pedido|brl }}</td>
       {% if rec %}
       <td class="text-end {{ 'text-danger fw-bold' if it.div_qtd }}">{{ ('%g'|format(it.qtd_recebida or 0)).replace('.', ',') }}</td>
-      <td class="text-end {{ 'text-danger fw-bold' if it.div_preco }}">{{ it.preco_nf|brl if it.preco_nf is not none else '—' }}</td>
+      <td class="text-end {{ 'text-danger fw-bold' if it.div_preco }}">{{ it.preco_nf|brl if it.preco_nf is not none else '—' }}
+        {% if ped.desconto_nf and it.bruto and (it.bruto - it.preco_nf)|abs > 0.004 %}<div class="small text-muted fw-normal text-nowrap">na nota {{ it.bruto|brl }}</div>{% endif %}</td>
       <td class="text-end">{{ (it.total_nf or 0)|brl }}</td>
       {% endif %}
     </tr>
@@ -98,7 +106,8 @@
   <tfoot><tr class="table-light fw-bold">
     <td colspan="{{ 4 + destinos|length + (1 if tem_div else 0) }}">Total</td>
     <td class="text-end">{{ ns.tp|brl }}</td>
-    {% if rec %}<td colspan="2"></td><td class="text-end">{{ ns.tn|brl }}</td>{% endif %}
+    {% if rec %}<td colspan="2"></td><td class="text-end">{{ ((ns.tb - ped.desconto_nf) if ped.desconto_nf else ns.tn)|brl }}
+      {% if ped.desconto_nf %}<div class="small text-muted fw-normal text-nowrap">{{ ns.tb|brl }} − desconto {{ ped.desconto_nf|brl }}</div>{% endif %}</td>{% endif %}
   </tr></tfoot>
 </table>
 </div></div></div>

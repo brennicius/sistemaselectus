@@ -4,6 +4,7 @@
 <div class="page-header">
   <h1><i class="bi bi-clipboard-check me-2"></i>Conferir entrega · pedido #{{ ped.id }} · {{ ped.fornecedor }}</h1>
   <p class="mb-0">Digite o que <strong>chegou de fato</strong> e o preço que está na nota. Se estiver igual ao pedido, é só deixar como está.
+  Se o fornecedor deu <strong>desconto na nota</strong>, digite o preço impresso em cada produto e o desconto no fim da lista.
   Ao confirmar, a mercadoria entra no estoque {{ 'da Cozinha/Central' if ped.tipo == 'insumos' else ('de café da Central' if ped.tipo == 'cafe' else 'Central') }} e as diferenças vão para revisão do comprador.</p>
 </div>
 
@@ -85,6 +86,17 @@
 </table>
 </div></div></div>
 
+<div class="card shadow-sm mt-3"><div class="card-body d-flex gap-4 align-items-end flex-wrap" id="fecha">
+  <div><div class="small text-muted">Produtos na nota</div><div class="fw-semibold fs-5" id="t-bruto"></div></div>
+  <div>
+    <label class="form-label fw-semibold mb-1" for="desconto_nf">Desconto na nota (R$)</label>
+    <input id="desconto_nf" name="desconto_nf" class="form-control text-end nf-desc" style="max-width:150px;background:#fff3cd;border-color:#ffc107;font-weight:600" inputmode="decimal" placeholder="0,00">
+  </div>
+  <div><div class="small text-muted">Total da nota</div><div class="fw-semibold fs-5" id="t-nota"></div></div>
+  <div><div class="small text-muted">Pelo preço do pedido</div><div class="fw-semibold fs-5" id="t-ped"></div></div>
+  <div id="t-dif" class="fw-semibold"></div>
+</div></div>
+
 <div class="d-flex gap-2 mt-3 flex-wrap">
   <button class="btn btn-primary" name="modo" value="tudo"><i class="bi bi-box-arrow-in-down me-1"></i>Confirmar entrada no estoque</button>
   <button class="btn btn-outline-primary" name="modo" value="parcial" title="Use quando o fornecedor dividir o pedido em mais de uma nota"><i class="bi bi-signpost-split me-1"></i>Receber esta nota e deixar o restante pendente</button>
@@ -122,6 +134,23 @@ document.querySelectorAll('#tconf .pk').forEach(pk => {
       un.classList.toggle('is-invalid', num(un.dataset.ref) !== null && Math.abs(num(un.dataset.ref) - v / n) > 0.005); } });
   doUnit(); packs();
 });
+// Fechamento da nota: produtos - desconto x total pelo preço do pedido (nas quantidades que chegaram)
+const brl = v => v.toLocaleString('pt-BR', {style: 'currency', currency: 'BRL'});
+function fecha() {
+  let b = 0, p = 0, p2 = 0, sem = false;
+  document.querySelectorAll('#tconf tbody tr').forEach(tr => {
+    const q = num(tr.querySelector('[name^="rec_"]').value) || 0, i = tr.querySelector('[name^="preco_"]');
+    const u = num(i.dataset.ref), v = num(i.value) ?? u ?? 0;
+    if (q > 0 && v && u === null) sem = true;
+    b += q * v; p += q * (u || 0); p2 += q * Math.round((u || 0) * 100) / 100; });
+  const d = Math.max(num(document.getElementById('desconto_nf').value) || 0, 0), n = b - d;
+  const bate = !sem && Math.min(Math.abs(n - p), Math.abs(n - p2)) <= 0.05, c = document.getElementById('t-dif');
+  document.getElementById('t-bruto').textContent = brl(b); document.getElementById('t-nota').textContent = brl(n);
+  document.getElementById('t-ped').textContent = brl(p);
+  c.className = 'fw-semibold ' + (bate ? 'text-success' : 'text-danger');
+  c.textContent = bate ? '✔ Bate com o pedido' : sem ? 'Há produto sem preço no pedido' : 'Diferença: ' + (n > p ? '+' : '') + brl(n - p);
+}
+document.getElementById('frmconf').addEventListener('input', fecha); fecha();
 const fmt = v => String(Math.round(v * 1000) / 1000).replace('.', ',');
 document.querySelectorAll('td.ent').forEach(td => {
   const sel = td.querySelector('.ent-sel'), box = td.querySelector('.ent-div');
