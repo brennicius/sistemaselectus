@@ -166,7 +166,7 @@
       {% if n_oc_abertos > 0 %}<span class="badge bg-warning text-dark" title="Aguardando entrega">{{ n_oc_abertos }}</span>{% endif %}
     </a>
     {% if n_oc_sem_sep > 0 %}
-    <a href="{{ url_for('oc_lista') }}#sem-separacao" style="justify-content:space-between;padding-left:2.5rem" title="Produtos recebidos que ainda não foram separados para os PDVs">
+    <a href="{{ url_for('oc_lista') }}#sem-separacao" style="justify-content:space-between;padding-left:2.5rem" title="Produtos com estoque na Central que ainda não foram separados">
       <span><i class="bi bi-boxes"></i> Sem separação</span>
       <span class="badge bg-warning text-dark">{{ n_oc_sem_sep }}</span>
     </a>

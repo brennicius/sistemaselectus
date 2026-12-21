@@ -345,18 +345,21 @@ def contar_divergencias(db):
 
 
 def _sem_separacao(db):
-    """Notas recebidas com produto ainda sem separação: [{ped, dias, itens: [{nome, unidade, pdvs, dividir}], so_ok: [nomes]}].
-    so_ok = nada vai para PDV (fica todo na Central ou não chegou); falta só marcar o ✔ para fechar a nota."""
-    dist = {}
-    for r in db.execute("""SELECT d.* FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id JOIN oc_pedidos p ON p.id=i.pedido_id
-                           WHERE p.status='recebido' AND p.tipo!='insumos' AND i.sep_em IS NULL""").fetchall():
-        dist.setdefault(r['item_id'], []).append(r)
+    """Produtos recebidos com saldo livre na Central que ainda não foram separados, por nota:
+    [{id, fornecedor, nf, dias, itens: [{nome, unidade, central, nota, pdvs, dividir}]}].
+    Produto já começado fica de fora: o que falta nele está reservado para um PDV (aparece no status do pedido)."""
     notas, hoje = {}, datetime.now().date()
     ordem = {d: k for k, d in enumerate(DESTINOS['revenda'])}
-    for r in db.execute("""SELECT i.id, i.nome, i.unidade, i.qtd_pedida, i.qtd_recebida, i.pedido_id, p.fornecedor, p.nf_numero,
-                                  p.recebido_em FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
-                           WHERE p.status='recebido' AND p.tipo!='insumos' AND i.sep_em IS NULL
-                           ORDER BY p.recebido_em, p.id, i.nome""").fetchall():
+    for r in db.execute("""SELECT i.id, i.nome, i.unidade, i.qtd_pedida, i.qtd_recebida, i.pedido_id, p.tipo, p.fornecedor,
+                                  p.nf_numero, p.recebido_em, e.estoque_atual AS central
+                           FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
+                           LEFT JOIN estoque_revenda e ON e.id=i.ref_id AND p.tipo='revenda'
+                           WHERE p.status='recebido' AND p.tipo!='insumos' AND i.sep_em IS NULL AND i.qtd_recebida>?
+                           ORDER BY p.recebido_em, p.id, i.nome""", (TOL,)).fetchall():
+        central = r['central'] if r['central'] is not None else r['qtd_recebida']   # café: vale o que chegou na nota
+        ds = db.execute('SELECT * FROM oc_distrib WHERE item_id=?', (r['id'],)).fetchall()
+        if central <= TOL or any(d['sep_em'] or d['qtd_reservada'] is not None for d in ds):
+            continue
         n = notas.get(r['pedido_id'])
         if not n:
             try:
@@ -364,21 +367,11 @@ def _sem_separacao(db):
             except ValueError:
                 dias = 0
             n = notas[r['pedido_id']] = {'id': r['pedido_id'], 'fornecedor': r['fornecedor'], 'nf': r['nf_numero'],
-                                         'dias': dias, 'itens': [], 'so_ok': []}
-        ds = dist.get(r['id'], [])
-        ini = any(d['sep_em'] or d['qtd_reservada'] is not None for d in ds)
-        pdvs = []
-        for d in sorted(ds, key=lambda x: ordem.get(x['destino'], 99)):
-            if d['destino'] == 'Central' or d['sep_em']:
-                continue
-            q = d['qtd_reservada'] if d['qtd_reservada'] is not None else (0 if ini else d['qtd_pedida'] or 0)
-            if q > TOL:
-                pdvs.append({'pdv': d['destino'], 'qtd': q, 'reservado': d['qtd_reservada'] is not None})
-        dividir = 0 if ini else round((r['qtd_pedida'] or 0) - sum(d['qtd_pedida'] or 0 for d in ds), 4)
-        if (r['qtd_recebida'] or 0) > TOL and (pdvs or dividir > TOL):
-            n['itens'].append({'nome': r['nome'], 'unidade': r['unidade'], 'pdvs': pdvs, 'dividir': max(dividir, 0)})
-        else:
-            n['so_ok'].append(r['nome'] + ('' if (r['qtd_recebida'] or 0) > TOL else ' (não chegou)'))
+                                         'dias': dias, 'itens': []}
+        pdvs = [{'pdv': d['destino'], 'qtd': d['qtd_pedida']} for d in sorted(ds, key=lambda x: ordem.get(x['destino'], 99))
+                if d['destino'] != 'Central' and (d['qtd_pedida'] or 0) > TOL]
+        n['itens'].append({'nome': r['nome'], 'unidade': r['unidade'], 'central': central, 'nota': r['qtd_recebida'], 'pdvs': pdvs,
+                           'dividir': max(round((r['qtd_pedida'] or 0) - sum(d['qtd_pedida'] or 0 for d in ds), 4), 0)})
     return list(notas.values())
 
 
