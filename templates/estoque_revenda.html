@@ -113,7 +113,14 @@
         <tr data-nome="{{ item.nome | lower }}" data-cat="{{ item.categoria | lower }}"
             data-baixo="{{ '1' if item._baixo else '0' }}"
             data-ativo="{{ '1' if item.ativo else '0' }}"{% if not item.ativo %} class="table-secondary text-muted"{% endif %}>
-          <td class="fw-semibold small">{{ item.nome }}</td>
+          <td class="fw-semibold small">{{ item.nome }}
+            {% if pdv_label == 'Central' %}
+            <button type="button" class="btn btn-link btn-sm p-0 ms-1 text-secondary align-baseline" title="Renomear"
+                    aria-label="Renomear {{ item.nome }}" data-id="{{ item.id }}" data-nome="{{ item.nome }}" onclick="renomear(this)">
+              <i class="bi bi-pencil" style="font-size:.7rem"></i>
+            </button>
+            {% endif %}
+          </td>
           {% if pdv_label == 'Central' %}
           <td>
             <div class="d-flex gap-1 align-items-center">
@@ -286,7 +293,7 @@
             </div>
             <div class="col-8">
               <label class="form-label small fw-semibold mb-1">Nome do Produto <span class="text-danger">*</span></label>
-              <input type="text" name="nome" class="form-control" required>
+              <input type="text" name="nome" class="form-control" required style="text-transform:uppercase">
             </div>
             <div class="col-4">
               <label class="form-label small fw-semibold mb-1">Unidade</label>
@@ -398,6 +405,20 @@ function limpar() {
   document.getElementById('f_cat').value  = '';
   document.getElementById('f_status').value = '';
   filtrar();
+}
+
+function renomear(btn) {
+  const atual = btn.dataset.nome;
+  let novo = prompt('Novo nome (fica em maiúsculas). Vale para o Central e os PDVs; pedidos já feitos não mudam.', atual);
+  if (novo === null) return;
+  novo = novo.trim().replace(/\s+/g, ' ').toUpperCase();
+  if (!novo || novo === atual) return;
+  const f = document.createElement('form');
+  f.method = 'POST';
+  for (const [k, v] of [['acao', 'renomear'], ['id', btn.dataset.id], ['nome', novo]]) {
+    const i = document.createElement('input'); i.type = 'hidden'; i.name = k; i.value = v; f.appendChild(i);
+  }
+  document.body.appendChild(f); f.submit();
 }
 
 async function verHistorico(id) {

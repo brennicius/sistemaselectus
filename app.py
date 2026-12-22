@@ -3067,7 +3067,7 @@ def estoque_pdv(pdv):
                     'INSERT INTO estoque_revenda (categoria, subcategoria, nome, unidade, estoque_atual, estoque_minimo) VALUES (?,?,?,?,?,?)',
                     (cat_val,
                      request.form.get('subcategoria', '').strip() or None,
-                     request.form.get('nome', '').strip(),
+                     ' '.join(request.form.get('nome', '').split()).upper(),
                      request.form.get('unidade', 'un').strip(),
                      float(request.form.get('estoque_atual') or 0),
                      float(request.form.get('estoque_minimo') or 0))
@@ -3092,6 +3092,24 @@ def estoque_pdv(pdv):
             _salvar_preco_revenda(db, int(request.form.get('id')), _ler_preco(request.form.get('preco')),
                                   request.form.get('fornecedor'))
             db.commit()
+        elif acao == 'renomear' and pdv == 'central':
+            item = db.execute('SELECT nome FROM estoque_revenda WHERE id=?',
+                              (int(request.form.get('id')),)).fetchone()
+            novo = ' '.join((request.form.get('nome') or '').split()).upper()
+            if item and novo and novo != item['nome']:
+                outro = db.execute("SELECT 1 FROM estoque_revenda WHERE pdv='Central' AND nome=? AND id<>?",
+                                   (novo, int(request.form.get('id')))).fetchone()
+                if outro:
+                    flash(f'Já existe um produto chamado {novo}.', 'danger')
+                else:
+                    # o nome liga o Central às linhas dos PDVs e ao planograma: muda em todos
+                    db.execute('UPDATE estoque_revenda SET nome=? WHERE nome=?', (novo, item['nome']))
+                    try:
+                        db.execute('UPDATE OR REPLACE oc_referencia SET produto=? WHERE produto=?', (novo, item['nome']))
+                    except Exception:
+                        pass
+                    db.commit()
+                    flash(f"{item['nome']} renomeado para {novo}.", 'success')
         elif acao == 'alternar_ativo' and pdv == 'central':
             item = db.execute('SELECT nome, ativo FROM estoque_revenda WHERE id=?',
                               (int(request.form.get('id')),)).fetchone()
