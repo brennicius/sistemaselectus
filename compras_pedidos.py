@@ -389,6 +389,24 @@ def _saldo_livre(db, todos=False):
     return sorted(out, key=lambda g: (g['nome'] or '').upper())
 
 
+def _txt_central(pares):
+    """[(qtd, unidade)] → '9 pct' / '12 un + 9 pct': o que a nota ainda deixa na Central."""
+    soma = {}
+    for q, u in pares:
+        if q and q > TOL:
+            soma[u or 'un'] = soma.get(u or 'un', 0) + q
+    return ' + '.join(f"{('%g' % round(q, 3)).replace('.', ',')} {u}" for u, q in soma.items())
+
+
+def _na_central_por_pedido(db):
+    """pedido_id → texto do saldo que ficou na Central (mesmo cálculo do quadro "sem planejado")."""
+    pares = {}
+    for g in _saldo_livre(db):
+        for n in g['notas']:
+            pares.setdefault(n['id'], []).append((n['qtd'], g['unidade']))
+    return {pid: t for pid, t in ((pid, _txt_central(v)) for pid, v in pares.items()) if t}
+
+
 def _produtos(db, tipo):
     if tipo == 'insumos':
         rows = db.execute('''SELECT id, nome, unidade_compra AS unidade, preco_compra AS preco,
@@ -858,11 +876,13 @@ def register(app, get_db, cafe_insumos=None):
                 WHERE i.pedido_id=? AND (d.sep_em IS NOT NULL OR d.qtd_reservada IS NOT NULL) LIMIT 1''', (p['id'],)).fetchone() is not None
         ndiv = contar_divergencias(db)
         sem_sep = _saldo_livre(db)
+        na_central = _na_central_por_pedido(db)
         fornecedores = [r[0] for r in db.execute(
             'SELECT DISTINCT fornecedor FROM oc_pedidos ORDER BY fornecedor COLLATE NOCASE').fetchall()]
         db.close()
         return render_template('oc_lista.html', pedidos=peds, TIPOS=TIPOS, STATUS=STATUS,
                                tipo=tipo, status=status, ndiv=ndiv, sem_sep=sem_sep, fornecedores=fornecedores,
+                               na_central=na_central,
                                fornecedor=forn, de=de, ate=ate,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
@@ -1022,8 +1042,10 @@ def register(app, get_db, cafe_insumos=None):
         usados = [d for d in DESTINOS[ped['tipo']] if d != 'Compra' and any(d in it['dist'] for it in itens)]
         tem_div = any(it['a_dividir'] > TOL for it in itens)
         n_sep = sum(1 for it in itens if it['iniciado'])
+        na_central = _txt_central([(it['saldo'], it['unidade']) for it in itens]) if ped['status'] == 'separado' else ''
         return render_template('oc_ver.html', ped=ped, itens=itens, TIPOS=TIPOS, STATUS=STATUS,
-                               destinos=usados, tem_div=tem_div, n_sep=n_sep, hist=hist, arquivos=arquivos)
+                               destinos=usados, tem_div=tem_div, n_sep=n_sep, hist=hist, arquivos=arquivos,
+                               na_central=na_central)
 
     @app.route('/compras-pedidos/<int:pid>/excluir', methods=['POST'])
     def oc_excluir(pid):
@@ -1565,7 +1587,9 @@ def register(app, get_db, cafe_insumos=None):
         db2.close()
         return render_template('oc_separacao.html', ped=ped, itens=itens, pdvs=PDVS_SEP,
                                usados=usados, TIPOS=TIPOS, n_sep=n_sep, baixas=baixas, n_saldo=n_saldo, log=log,
-                               reservas=reservas)
+                               reservas=reservas,
+                               na_central=_txt_central([(it['saldo'], it['unidade']) for it in itens])
+                               if ped['status'] == 'separado' else '')
 
     def _log_sep(db, pid, iid, rodada, f, pdvs, avaria, consumo, quem, agora, campo='sep'):
         obs = (f.get(f'obsb_{iid}') or '').strip() or None

@@ -6,10 +6,12 @@
 <div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
   <div>
     <h1><i class="bi bi-boxes me-2"></i>Separação por PDV · {% if conjunta %}{{ conjunta|length }} notas juntas{% else %}pedido #{{ ped.id }}{% endif %} · {{ ped.fornecedor }}
-      {% if ped.status == 'separado' %}<span class="badge bg-success fs-6 align-middle">Baixado 100%</span>
+      {% if ped.status == 'separado' and na_central %}<span class="badge bg-primary fs-6 align-middle">Separado · {{ na_central }} na Central</span>
+      {% elif ped.status == 'separado' %}<span class="badge bg-success fs-6 align-middle">Baixado 100%</span>
       {% else %}<span class="badge {{ 'bg-warning text-dark' if n_sep else 'bg-secondary' }} fs-6 align-middle">{{ n_sep }} de {{ n_tot }} separados</span>{% endif %}
     </h1>
-    <p class="mb-0">{% if ped.status == 'separado' %}Nota baixada 100%: última separação por {{ ped.separado_por }} em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}.
+    <p class="mb-0">{% if ped.status == 'separado' and na_central %}Separação concluída; ficaram {{ na_central }} desta nota na Central, para enviar depois pela "Nova separação do saldo". Última separação por {{ ped.separado_por }} em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}.
+    {% elif ped.status == 'separado' %}Nota baixada 100%: última separação por {{ ped.separado_por }} em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}.
     {% else %}Em cada PDV: em cima, o <b>planejado</b> no pedido (não muda); embaixo, o que está sendo <b>enviado</b> (já vem igual ao planejado, mude se precisar).
     Marque o <b>✔ de cada PDV</b> já separado (ou o ✔ do produto, que marca todos). O PDV sem ✔ fica com a quantidade <b>reservada</b>, fora do saldo da Central, até você voltar e marcar. Avaria e consumo interno também saem da Central.{% endif %}</p>
   </div>
