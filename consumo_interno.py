@@ -1,4 +1,5 @@
-"""Baixa de estoque: produtos do Estoque Central (revenda e insumos) que saem por avaria ou consumo interno.
+"""Baixa de estoque: produtos do Estoque Central (revenda e insumos) que saem por avaria, consumo interno ou
+ajuste de inventário (sumiu / destino desconhecido; sempre com quem fez).
 
 Revenda que veio por pedido de compra: a baixa é abatida do saldo livre das notas (mais antiga primeiro),
 como se fosse lançada na coluna "Consumo interno" da separação, para o quadro "Sem planejado" e a
@@ -12,11 +13,11 @@ from flask import render_template, request, redirect, url_for, flash
 import compras_pedidos as oc
 
 TOL = 0.005
-MOTIVOS = ('Consumo interno', 'Avaria')
+MOTIVOS = ('Consumo interno', 'Avaria', 'Ajuste de inventário')
 
 
 def _coluna(motivo):
-    return 'qtd_avaria' if motivo == 'Avaria' else 'qtd_consumo'
+    return {'Avaria': 'qtd_avaria', 'Ajuste de inventário': 'qtd_ajuste'}.get(motivo, 'qtd_consumo')
 
 
 def _f(v):
@@ -115,10 +116,10 @@ def register(app, get_db):
             motivo = (f.get('motivo') or '').strip()
             data = (f.get('data') or '').strip() or datetime.now().strftime('%Y-%m-%d')
             if not quem:
-                db.close(); flash('Informe quem está lançando a baixa.', 'danger')
+                db.close(); flash('Informe quem fez a baixa.', 'danger')
                 return redirect(url_for('consumo_interno'))
             if motivo not in MOTIVOS:
-                db.close(); flash('Escolha o motivo da baixa: Avaria ou Consumo interno.', 'danger')
+                db.close(); flash('Escolha o motivo da baixa: Avaria, Consumo interno ou Ajuste de inventário.', 'danger')
                 return redirect(url_for('consumo_interno'))
             prods, livres = _produtos(db)
             por_k = {p['k']: p for p in prods}
@@ -202,7 +203,7 @@ def register(app, get_db):
         # avaria e consumo lançados direto na separação das notas
         for r in db.execute('''SELECT l.em, l.qtd, l.por, l.obs, l.destino, l.pedido_id, i.nome, i.unidade, i.preco_nf, i.preco_unit
                                FROM oc_sep_log l JOIN oc_itens i ON i.id=l.item_id
-                               WHERE l.destino IN ('Consumo interno','Avaria')
+                               WHERE l.destino IN ('Consumo interno','Avaria','Ajuste de inventário')
                                  AND COALESCE(l.obs,'') NOT LIKE 'Consumo interno #%'
                                  AND COALESCE(l.obs,'') NOT LIKE 'Baixa de estoque #%'
                                  AND substr(l.em,1,7)=?''', (mes,)).fetchall():

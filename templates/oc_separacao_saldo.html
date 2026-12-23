@@ -38,7 +38,7 @@
   {% for it in itens %}
     <tr data-saldo="{{ it.saldo }}">
       <td class="fw-semibold">{{ it.nome }} <span class="text-muted small fw-normal">{{ it.unidade or '' }}</span>
-        <div class="small text-muted fw-normal">chegou {{ fmt(it.qtd_recebida) }} · enviado {{ fmt(it.enviado) }}{% if it.qtd_avaria %} · avaria {{ fmt(it.qtd_avaria) }}{% endif %}{% if it.qtd_consumo %} · consumo {{ fmt(it.qtd_consumo) }}{% endif %}</div>
+        <div class="small text-muted fw-normal">chegou {{ fmt(it.qtd_recebida) }} · enviado {{ fmt(it.enviado) }}{% if it.qtd_avaria %} · avaria {{ fmt(it.qtd_avaria) }}{% endif %}{% if it.qtd_consumo %} · consumo {{ fmt(it.qtd_consumo) }}{% endif %}{% if it.qtd_ajuste %} · ajuste {{ fmt(it.qtd_ajuste) }}{% endif %}</div>
         <input name="obsb_{{ it.id }}" class="form-control form-control-sm mt-1 obsb d-none" placeholder="Motivo da avaria / consumo"></td>
       <td class="text-center"><input type="checkbox" name="ok_{{ it.id }}" value="1" class="form-check-input ok" style="width:1.4em;height:1.4em" aria-label="{{ it.nome }} nova separação"></td>
       <td class="text-end fw-bold saldo">{{ fmt(it.saldo) }}</td>

@@ -84,11 +84,11 @@
 {% endfor %}
 </div>
 {% if baixas %}
-<div class="card shadow-sm mt-3" style="max-width:800px"><div class="card-header fw-bold"><i class="bi bi-exclamation-octagon me-1"></i>Baixas da Central (avaria e consumo interno)</div>
+<div class="card shadow-sm mt-3" style="max-width:800px"><div class="card-header fw-bold"><i class="bi bi-exclamation-octagon me-1"></i>Baixas da Central (avaria, consumo interno e ajuste de inventário)</div>
 <div class="card-body p-0"><table class="table table-sm mb-0">
-  <thead><tr><th>Produto</th><th class="text-end">Avaria</th><th class="text-end">Consumo interno</th><th>Motivo</th><th>Por</th></tr></thead>
+  <thead><tr><th>Produto</th><th class="text-end">Avaria</th><th class="text-end">Consumo interno</th><th class="text-end">Ajuste de inventário</th><th>Motivo</th><th>Por</th></tr></thead>
   <tbody>{% for it in baixas %}<tr><td>{{ it.nome }}</td><td class="text-end">{{ fmt(it.qtd_avaria) if it.qtd_avaria }}</td>
-    <td class="text-end">{{ fmt(it.qtd_consumo) if it.qtd_consumo }}</td><td class="small">{{ it.obs_baixa or '' }}</td><td class="small">{{ it.sep_por or '' }}</td></tr>{% endfor %}</tbody>
+    <td class="text-end">{{ fmt(it.qtd_consumo) if it.qtd_consumo }}</td><td class="text-end">{{ fmt(it.qtd_ajuste) if it.qtd_ajuste }}</td><td class="small">{{ it.obs_baixa or '' }}</td><td class="small">{{ it.sep_por or '' }}</td></tr>{% endfor %}</tbody>
 </table></div></div>
 {% endif %}
 {% endif %}
@@ -114,7 +114,7 @@
   {% for it in itens %}
     {% set feito = it.sep_em is not none %}
     {% set ini = it.iniciado and not feito %}
-    <tr data-rec="{{ (it.base if conjunta else it.qtd_recebida) or 0 }}" data-ini="{{ 1 if ini else 0 }}" class="{{ 'feito' if feito }}">
+    <tr data-rec="{{ (it.base if conjunta else (it.qtd_recebida or 0) - (it.qtd_ajuste or 0)) or 0 }}" data-ini="{{ 1 if ini else 0 }}" class="{{ 'feito' if feito }}">
       <td class="fw-semibold"><span class="nome">{{ it.nome }}</span> <span class="text-muted small fw-normal">{{ it.unidade or '' }}</span>
         {% if conjunta and it.partes|length > 1 %}<div class="small text-muted fw-normal"><i class="bi bi-files"></i> {% for n, nf, q in it.partes %}#{{ n }}: {{ fmt(q) }}{{ ' + ' if not loop.last }}{% endfor %}</div>{% endif %}
         {% if conjunta and not feito %}<input type="hidden" name="assin_{{ it.id }}" value="{{ it.assin }}">{% endif %}

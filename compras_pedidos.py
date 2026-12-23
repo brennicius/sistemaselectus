@@ -299,7 +299,7 @@ def init_tables(db):
         db.execute('ALTER TABLE oc_itens ADD COLUMN destino_entrada TEXT')
     # separação por produto (parcial): quando/quem separou, avaria e consumo interno baixados da Central
     for c, t in (('sep_em', 'TEXT'), ('sep_por', 'TEXT'), ('qtd_avaria', 'REAL'), ('qtd_consumo', 'REAL'),
-                 ('obs_baixa', 'TEXT'), ('preco_bruto', 'REAL')):   # preco_bruto = impresso na nota; preco_nf = já com o desconto
+                 ('obs_baixa', 'TEXT'), ('preco_bruto', 'REAL'), ('qtd_ajuste', 'REAL')):   # preco_bruto = impresso na nota; preco_nf = já com o desconto
         if c not in cols:
             db.execute(f'ALTER TABLE oc_itens ADD COLUMN {c} {t}')
     # outro fornecedor do produto: preço combinado/cotado com ele e quando foi informado
@@ -314,6 +314,15 @@ def init_tables(db):
     for c, t in (('qtd_reservada', 'REAL'), ('sep_em', 'TEXT'), ('sep_por', 'TEXT')):
         if c not in cols:
             db.execute(f'ALTER TABLE oc_distrib ADD COLUMN {c} {t}')
+    # 23/12/2026: as sobras do #12 (Ouro Branco e Sonho de Valsa) zeradas sem destino conhecido tinham ido
+    # como consumo interno; o usuário pediu que virassem ajuste de inventário (roda uma vez só)
+    for l in db.execute("""SELECT id, item_id, qtd FROM oc_sep_log WHERE destino='Consumo interno'
+                           AND obs LIKE '%zerada a pedido do Antonio em 23/12%'""").fetchall():
+        db.execute('''UPDATE oc_itens SET qtd_consumo=NULLIF(ROUND(COALESCE(qtd_consumo,0)-?,4),0),
+                      qtd_ajuste=ROUND(COALESCE(qtd_ajuste,0)+?,4),
+                      obs_baixa=REPLACE(obs_baixa, 'Sobra usada/distribuída sem envio para PDV', 'Ajuste de inventário: sobra sem destino conhecido')
+                      WHERE id=?''', (l[2], l[2], l[1]))
+        db.execute("UPDATE oc_sep_log SET destino='Ajuste de inventário', obs='Ajuste de inventário: sobra sem destino conhecido (zerada a pedido do Antonio em 23/12)' WHERE id=?", (l[0],))
     db.commit()
     _iniciar_precos(db)
     _iniciar_packs(db)
@@ -370,7 +379,8 @@ def _saldo_livre(db, todos=False):
         g = prods.setdefault((r['tipo'], r['ref_id'] or r['nome']), {'nome': r['nome'], 'unidade': r['unidade'],
                              'tipo': r['tipo'], 'ref_id': r['ref_id'], 'central': r['central'], 'plano': 0, 'notas': []})
         g['plano'] += plano
-        q = round(r['qtd_recebida'] - plano - saiu - (r['qtd_avaria'] or 0) - (r['qtd_consumo'] or 0), 4)
+        q = round(r['qtd_recebida'] - plano - saiu - (r['qtd_avaria'] or 0) - (r['qtd_consumo'] or 0)
+                  - (r['qtd_ajuste'] or 0), 4)
         if q > TOL:
             try:
                 dias = (hoje - datetime.strptime((r['recebido_em'] or '')[:10], '%Y-%m-%d').date()).days
@@ -568,7 +578,8 @@ def _carregar(db, pid):
         d['enviado'] = sum((x['qtd_separada'] or 0) for k, x in d['dist'].items() if k != 'Central')
         d['reservado'] = sum((x['qtd_reservada'] or 0) for k, x in d['dist'].items() if k != 'Central')
         # tudo que já saiu do saldo da Central por esta nota (a reserva de um PDV também sai)
-        d['saida'] = round(d['enviado'] + d['reservado'] + (d.get('qtd_avaria') or 0) + (d.get('qtd_consumo') or 0), 4)
+        d['saida'] = round(d['enviado'] + d['reservado'] + (d.get('qtd_avaria') or 0) + (d.get('qtd_consumo') or 0)
+                          + (d.get('qtd_ajuste') or 0), 4)
         # o que desta nota ainda está livre na Central
         d['saldo'] = round((d['qtd_recebida'] or 0) - d['saida'], 4)
         # separação começada (por inteiro ou só para alguns PDVs)
@@ -606,7 +617,7 @@ def _separar_item(db, ped, it, qs, agora_ok, avaria, consumo, obs, quem, agora):
             db.execute("""INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
                           VALUES (?,?,?,?,?,?)""",
                        (agora[:10], origem, local, ins['nome'], round(q * ins['tam_kg'], 4), _obs_cafe(ped['id'], True)))
-    falta, saida = 0, it['enviado'] + avaria + consumo
+    falta, saida = 0, it['enviado'] + avaria + consumo + (it['qtd_ajuste'] or 0)   # o ajuste de inventário não é editado aqui
     for d, q in qs.items():
         dist = it['dist'].get(d)
         antes = (dist or {}).get('qtd_reservada') or 0
@@ -673,7 +684,8 @@ def _grupos_conjunta(notas, pdvs):
         so = abertos or its
         g['qtd_avaria'] = sum(i['qtd_avaria'] or 0 for i in so)
         g['qtd_consumo'] = sum(i['qtd_consumo'] or 0 for i in so)
-        fora = sum((i['qtd_avaria'] or 0) + (i['qtd_consumo'] or 0) for i in its) - g['qtd_avaria'] - g['qtd_consumo']
+        fora = (sum((i['qtd_avaria'] or 0) + (i['qtd_consumo'] or 0) + (i['qtd_ajuste'] or 0) for i in its)
+                - g['qtd_avaria'] - g['qtd_consumo'])
         for d in pdvs:
             g['plan'][d] = sum(i['plan'][d] for i in its)
             enviado = sum(i['sug'][d] for i in its if ja(i, d))
@@ -706,7 +718,7 @@ def _repartir(g, totais):
     pode = {d: [i for i in its if d in ('Avaria', 'Consumo') or not (i['dist'].get(d) or {}).get('sep_em')] for d in totais}
     al = {i['id']: {d: base(i, d) for d in totais if i in pode[d]} for i in its}
     fixo = {i['id']: i['enviado'] for i in its}
-    livre = lambda i: (i['qtd_recebida'] or 0) - fixo[i['id']] - sum(al[i['id']].values())
+    livre = lambda i: (i['qtd_recebida'] or 0) - fixo[i['id']] - (i['qtd_ajuste'] or 0) - sum(al[i['id']].values())
     for d, tot in totais.items():
         dif = tot - sum(al[i['id']][d] for i in pode[d])
         while dif < -TOL:                      # diminuiu: tira primeiro da nota mais apertada
@@ -1094,7 +1106,7 @@ def register(app, get_db, cafe_insumos=None):
         snap = [{'nome': it['nome'], 'unidade': it['unidade'], 'qtd_pedida': it['qtd_pedida'],
                  'preco_unit': it['preco_unit'], 'qtd_recebida': it['qtd_recebida'], 'preco_nf': it['preco_nf'],
                  'dist': {k: {'pedida': v['qtd_pedida'], 'separada': v['qtd_separada'], 'reservada': v['qtd_reservada']} for k, v in it['dist'].items()},
-                 'a_dividir': it['a_dividir'], 'avaria': it['qtd_avaria'], 'consumo': it['qtd_consumo'],
+                 'a_dividir': it['a_dividir'], 'avaria': it['qtd_avaria'], 'consumo': it['qtd_consumo'], 'ajuste': it['qtd_ajuste'],
                  'separado_em': it['sep_em'], 'separado_por': it['sep_por']} for it in itens]
         db.execute('''INSERT INTO oc_exclusoes (pedido_id, tipo, fornecedor, data_pedido, data_prevista, status, total,
                       n_itens, itens_json, nf_numero, recebido_por, separado_por, estoque_desfeito, excluido_por,
@@ -1206,7 +1218,7 @@ def register(app, get_db, cafe_insumos=None):
             db.close()
             flash('Só dá para desfazer o recebimento de um pedido recebido e ainda não baixado.', 'warning')
             return redirect(url_for('oc_ver', pid=pid))
-        if any(it['iniciado'] or it['qtd_avaria'] or it['qtd_consumo'] for it in itens):
+        if any(it['iniciado'] or it['qtd_avaria'] or it['qtd_consumo'] or it['qtd_ajuste'] for it in itens):
             db.close()
             flash('Já há produtos separados, reservados ou baixados (avaria/consumo interno) nesta nota; não dá para desfazer o recebimento.', 'danger')
             return redirect(url_for('oc_ver', pid=pid))
@@ -1573,7 +1585,7 @@ def register(app, get_db, cafe_insumos=None):
         db.close()
         usados = [d for d in PDVS_SEP if any((it['dist'].get(d) or {}).get('qtd_separada') for it in itens)]
         n_sep = sum(1 for it in itens if it['sep_em'] or ped['status'] == 'separado')
-        baixas = [it for it in itens if it['qtd_avaria'] or it['qtd_consumo']]
+        baixas = [it for it in itens if it['qtd_avaria'] or it['qtd_consumo'] or it['qtd_ajuste']]
         reservas = {}
         for it in itens:
             for d in PDVS_SEP:

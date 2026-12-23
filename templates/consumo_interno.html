@@ -24,7 +24,7 @@
         <input type="date" id="data" name="data" class="form-control" value="{{ hoje }}" max="{{ hoje }}" required>
       </div>
       <div class="col-6 col-md-3">
-        <label class="form-label small mb-0" for="quem">Quem lançou</label>
+        <label class="form-label small mb-0" for="quem">Quem fez</label>
         <input type="text" id="quem" name="quem" class="form-control" required>
       </div>
       <div class="col-12 col-md-4">
@@ -49,7 +49,7 @@
   <h2 class="h5 mb-0">{{ meses[mes[5:7]|int - 1]|capitalize }} de {{ mes[:4] }}</h2>
   <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('consumo_interno', mes=mes_seg) }}" aria-label="Mês seguinte"><i class="bi bi-chevron-right"></i></a>
   <span class="ms-3">Total do mês: <b class="fs-5">{{ total|brl }}</b> · {{ lanc|length }} lançamento(s)
-    <span class="text-muted">· Avaria {{ por_motivo['Avaria']|brl }} · Consumo interno {{ por_motivo['Consumo interno']|brl }}</span></span>
+    <span class="text-muted">· Avaria {{ por_motivo['Avaria']|brl }} · Consumo interno {{ por_motivo['Consumo interno']|brl }} · Ajuste de inventário {{ por_motivo['Ajuste de inventário']|brl }}</span></span>
 </div>
 
 {% if not lanc %}
@@ -71,7 +71,7 @@
           <td class="text-end text-nowrap fw-semibold">{{ fq(l.qtd) }} <span class="small text-muted fw-normal">{{ l.unidade or '' }}</span></td>
           <td class="text-end text-nowrap">{{ l.custo|brl if l.custo is not none else '—' }}</td>
           <td class="small">{{ l.quem or '' }}</td>
-          <td class="small"><span class="badge {{ 'bg-danger' if l.motivo == 'Avaria' else 'bg-secondary' }}">{{ l.motivo or 'Consumo interno' }}</span>{% if l.detalhe %}<div class="text-muted">{{ l.detalhe }}</div>{% endif %}</td>
+          <td class="small"><span class="badge {{ 'bg-danger' if l.motivo == 'Avaria' else 'bg-warning text-dark' if l.motivo == 'Ajuste de inventário' else 'bg-secondary' }}">{{ l.motivo or 'Consumo interno' }}</span>{% if l.detalhe %}<div class="text-muted">{{ l.detalhe }}</div>{% endif %}</td>
           <td class="text-end">{% if l.fonte == 'tela' %}
             <form method="post" action="{{ url_for('consumo_interno_excluir', cid=l.id) }}" class="d-inline" onsubmit="return desfazer(this, {{ l.nome|tojson|forceescape }})">
               <input type="hidden" name="por"><button class="btn btn-sm btn-outline-danger py-0" title="Desfazer: o produto volta para o Estoque Central" aria-label="Desfazer lançamento de {{ l.nome }}"><i class="bi bi-arrow-counterclockwise"></i></button>
