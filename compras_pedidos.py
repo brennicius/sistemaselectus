@@ -1580,7 +1580,7 @@ def register(app, get_db, cafe_insumos=None):
                 q = (it['dist'].get(d) or {}).get('qtd_reservada') or 0
                 if q > TOL:
                     reservas.setdefault(d, []).append((it['nome'], q))
-        n_saldo = sum(1 for it in itens if (it['sep_em'] or ped['status'] == 'separado') and it['saldo'] > TOL)
+        n_saldo = sum(1 for it in itens if (it['sep_em'] or it['iniciado'] or ped['status'] == 'separado') and it['saldo'] > TOL)
         db2 = get_db()
         log = [dict(r) for r in db2.execute('''SELECT l.*, i.nome FROM oc_sep_log l JOIN oc_itens i ON i.id=l.item_id
                                                WHERE l.pedido_id=? AND l.rodada>1 ORDER BY l.em, i.nome''', (pid,)).fetchall()]
@@ -1611,8 +1611,13 @@ def register(app, get_db, cafe_insumos=None):
         if not ped or ped['tipo'] == 'insumos':
             db.close(); return redirect(url_for('oc_lista'))
         PDVS_SEP = _pdvs_sep(ped['tipo'])
-        itens = [it for it in itens if (it['sep_em'] or ped['status'] == 'separado') and it['saldo'] > TOL]
+        # também entra produto com separação começada e PDV ainda reservado (ex.: Aeroporto sem ✔):
+        # a sobra livre já pode ir para os PDVs; o PDV com reserva pendente fica bloqueado aqui
+        itens = [it for it in itens if (it['sep_em'] or it['iniciado'] or ped['status'] == 'separado') and it['saldo'] > TOL]
         for it in itens:
+            it['bloq'] = [] if (it['sep_em'] or ped['status'] == 'separado') else [
+                d for d in PDVS_SEP if (it['dist'].get(d) or {}).get('qtd_reservada') and it['dist'][d]['qtd_reservada'] > TOL
+                and not it['dist'][d]['sep_em']]
             it['est_central'] = None
             if ped['tipo'] == 'revenda' and it['ref_id']:
                 r = db.execute('SELECT estoque_atual FROM estoque_revenda WHERE id=?', (it['ref_id'],)).fetchone()
@@ -1630,7 +1635,7 @@ def register(app, get_db, cafe_insumos=None):
             for it in itens:
                 if not f.get(f'ok_{it["id"]}'):
                     continue
-                qs = {d: max(_f(f.get(f'add_{it["id"]}_{d}')) or 0, 0) for d in PDVS_SEP}
+                qs = {d: max(_f(f.get(f'add_{it["id"]}_{d}')) or 0, 0) for d in PDVS_SEP if d not in it['bloq']}
                 avaria = max(_f(f.get(f'avaria_{it["id"]}')) or 0, 0)
                 consumo = max(_f(f.get(f'consumo_{it["id"]}')) or 0, 0)
                 total = sum(qs.values()) + avaria + consumo
@@ -1642,11 +1647,14 @@ def register(app, get_db, cafe_insumos=None):
                     if q <= 0:
                         continue
                     dist = it['dist'].get(d)
+                    # o PDV fica com ✔ (sep_em): numa nota ainda em separação, a tela principal não mexe mais nele
                     if dist:
-                        db.execute('UPDATE oc_distrib SET qtd_separada=COALESCE(qtd_separada,0)+? WHERE id=?', (q, dist['id']))
+                        db.execute('''UPDATE oc_distrib SET qtd_separada=COALESCE(qtd_separada,0)+?, qtd_reservada=NULL,
+                                      sep_em=COALESCE(sep_em,?), sep_por=COALESCE(sep_por,?) WHERE id=?''',
+                                   (q, agora, quem, dist['id']))
                     else:
-                        db.execute('INSERT INTO oc_distrib (item_id, destino, qtd_pedida, qtd_separada) VALUES (?,?,0,?)',
-                                   (it['id'], d, q))
+                        db.execute('''INSERT INTO oc_distrib (item_id, destino, qtd_pedida, qtd_separada, sep_em, sep_por)
+                                      VALUES (?,?,0,?,?,?)''', (it['id'], d, q, agora, quem))
                     if ped['tipo'] == 'cafe' and _cafe_ins(it['ref_id']):
                         ins = _cafe_ins(it['ref_id'])
                         db.execute('''INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)

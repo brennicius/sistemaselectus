@@ -45,9 +45,14 @@
       {% if ped.tipo == 'revenda' %}<td class="text-end text-muted">{{ fmt(it.est_central) if it.est_central is not none else '—' }}</td>{% endif %}
       {% for d in pdvs %}
       <td class="text-center">
+        {% if d in it.bloq %}
+        <div class="small text-warning-emphasis fw-semibold" title="Reserva ainda sem ✔: termine na tela de separação">reservado {{ fmt(it.dist[d].qtd_reservada) }}</div>
+        <input class="form-control form-control-sm text-center" style="min-width:60px" disabled placeholder="—" aria-label="{{ it.nome }}: {{ d }} tem reserva pendente">
+        {% else %}
         <div class="ja" title="Já enviado para {{ d }} nesta nota">{{ fmt((it.dist.get(d) or {}).get('qtd_separada')) }}</div>
         <input name="add_{{ it.id }}_{{ d }}" class="form-control form-control-sm text-center add q" style="min-width:60px" inputmode="decimal"
-               onfocus="this.select()" placeholder="0" aria-label="{{ it.nome }} enviar agora para {{ d }}"></td>
+               onfocus="this.select()" placeholder="0" aria-label="{{ it.nome }} enviar agora para {{ d }}">
+        {% endif %}</td>
       {% endfor %}
       <td><input name="avaria_{{ it.id }}" class="form-control form-control-sm text-center q bx-in" style="min-width:62px" inputmode="decimal" onfocus="this.select()" placeholder="0" aria-label="{{ it.nome }} avaria"></td>
       <td><input name="consumo_{{ it.id }}" class="form-control form-control-sm text-center q bx-in" style="min-width:62px" inputmode="decimal" onfocus="this.select()" placeholder="0" aria-label="{{ it.nome }} consumo interno"></td>
