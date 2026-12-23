@@ -1698,6 +1698,117 @@ def register(app, get_db, cafe_insumos=None):
         db.close()
         return render_template('oc_separacao_saldo.html', ped=ped, itens=itens, pdvs=PDVS_SEP, TIPOS=TIPOS)
 
+    # ── Separar por produto: o saldo livre sai das notas mais antigas primeiro ──────
+    def _fontes_produto(db, tipo, ref):
+        """Notas com saldo livre do produto, da mais antiga para a mais nova.
+        Devolve (grupo, livre, fontes usáveis, notas que pedem a separação normal antes)."""
+        g = _saldo_livre(db, todos=True).get((tipo, ref))
+        if not g:
+            return None, 0, [], []
+        da_nota = sum(n['qtd'] for n in g['notas'])
+        livre = round(da_nota if g['central'] is None else min(da_nota, g['central'] - g['plano']), 4)
+        pdvs = _pdvs_sep(tipo)
+        fontes, outras = [], []
+        for n in g['notas']:
+            ped, itens = _carregar(db, n['id'])
+            it = next((i for i in itens if i['id'] == n['item_id']), None)
+            if not it:
+                continue
+            plano = sum((it['dist'].get(d) or {}).get('qtd_pedida') or 0 for d in pdvs)
+            if not (it['sep_em'] or it['iniciado'] or ped['status'] == 'separado') and plano > TOL:
+                outras.append({'ped': ped, 'qtd': n['qtd']})   # tem PDV planejado: separar pela nota primeiro
+                continue
+            bloq = [] if (it['sep_em'] or ped['status'] == 'separado') else [
+                d for d in pdvs if ((it['dist'].get(d) or {}).get('qtd_reservada') or 0) > TOL and not it['dist'][d]['sep_em']]
+            fontes.append({'ped': ped, 'it': it, 'qtd': round(min(n['qtd'], it['saldo']), 4), 'bloq': bloq, 'dias': n['dias']})
+        return g, livre, fontes, outras
+
+    @app.route('/compras-pedidos/separar-produto', methods=['GET', 'POST'])
+    def oc_separar_produto():
+        tipo = request.values.get('tipo', 'revenda')
+        try:
+            ref = int(request.values.get('ref', ''))
+        except ValueError:
+            return redirect(url_for('oc_lista'))
+        if tipo not in ('revenda', 'cafe'):
+            return redirect(url_for('oc_lista'))
+        db = get_db(); init_tables(db)
+        g, livre, fontes, outras = _fontes_produto(db, tipo, ref)
+        PDVS_SEP = _pdvs_sep(tipo)
+        if not g:
+            db.close(); flash('Este produto não tem saldo de nota na Central.', 'info')
+            return redirect(url_for('oc_lista'))
+        if request.method == 'POST':
+            f = request.form
+            quem = (f.get('separado_por') or '').strip()
+            if not quem:
+                db.close(); flash('Informe quem fez a separação.', 'danger')
+                return redirect(url_for('oc_separar_produto', tipo=tipo, ref=ref))
+            qs = {d: max(_f(f.get(f'q_{d}')) or 0, 0) for d in PDVS_SEP}
+            total = round(sum(qs.values()), 4)
+            if total <= TOL:
+                db.close(); flash('Informe quanto vai para cada PDV.', 'warning')
+                return redirect(url_for('oc_separar_produto', tipo=tipo, ref=ref))
+            cabe = round(min(livre, sum(x['qtd'] for x in fontes)), 4)
+            if total > cabe + TOL:
+                db.close(); flash(f'Nada foi separado: o saldo livre é {cabe:g} e a soma dos PDVs deu {total:g}.', 'danger')
+                return redirect(url_for('oc_separar_produto', tipo=tipo, ref=ref))
+            # reparte: cada PDV tira das notas mais antigas primeiro (pulando a nota em que ele tem reserva pendente)
+            resto = {id(x): x['qtd'] for x in fontes}
+            aloc = {id(x): {} for x in fontes}
+            for d, q in qs.items():
+                for x in fontes:
+                    if q <= TOL:
+                        break
+                    if d in x['bloq'] or resto[id(x)] <= TOL:
+                        continue
+                    t = round(min(q, resto[id(x)]), 4)
+                    aloc[id(x)][d] = aloc[id(x)].get(d, 0) + t
+                    resto[id(x)] = round(resto[id(x)] - t, 4); q = round(q - t, 4)
+                if q > TOL:
+                    db.close(); flash(f'Nada foi separado: faltou saldo para {d} ({q:g}); a única nota com saldo tem reserva pendente para esse PDV.', 'danger')
+                    return redirect(url_for('oc_separar_produto', tipo=tipo, ref=ref))
+            agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+            usadas = []
+            for x in fontes:
+                a = {d: q for d, q in aloc[id(x)].items() if q > TOL}
+                if not a:
+                    continue
+                ped, it = x['ped'], x['it']
+                rodada = db.execute('SELECT COALESCE(MAX(rodada),1)+1 FROM oc_sep_log WHERE item_id=?', (it['id'],)).fetchone()[0]
+                for d, q in a.items():
+                    dist = it['dist'].get(d)
+                    if dist:
+                        db.execute('''UPDATE oc_distrib SET qtd_separada=COALESCE(qtd_separada,0)+?, qtd_reservada=NULL,
+                                      sep_em=COALESCE(sep_em,?), sep_por=COALESCE(sep_por,?) WHERE id=?''',
+                                   (q, agora, quem, dist['id']))
+                    else:
+                        db.execute('''INSERT INTO oc_distrib (item_id, destino, qtd_pedida, qtd_separada, sep_em, sep_por)
+                                      VALUES (?,?,0,?,?,?)''', (it['id'], d, q, agora, quem))
+                    db.execute('''INSERT INTO oc_sep_log (pedido_id, item_id, rodada, destino, qtd, por, em, obs)
+                                  VALUES (?,?,?,?,?,?,?,?)''', (ped['id'], it['id'], rodada, d, q, quem, agora, 'Separação por produto'))
+                    if tipo == 'cafe' and _cafe_ins(it['ref_id']):
+                        ins = _cafe_ins(it['ref_id'])
+                        db.execute('''INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
+                                      VALUES (?, 'Central', ?, ?, ?, ?)''',
+                                   (agora[:10], d, ins['nome'], round(q * ins['tam_kg'], 4), _obs_cafe(ped['id'], True)))
+                if tipo == 'revenda' and it['ref_id']:
+                    db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)-? WHERE id=?',
+                               (sum(a.values()), it['ref_id']))
+                if not it['sep_em'] and not it['iniciado']:
+                    # nota ainda não separada e sem nada planejado para PDV: este envio conclui o produto nela
+                    db.execute('UPDATE oc_itens SET sep_em=?, sep_por=? WHERE id=?', (agora, quem, it['id']))
+                    if not db.execute('SELECT 1 FROM oc_itens WHERE pedido_id=? AND sep_em IS NULL', (ped['id'],)).fetchone():
+                        db.execute("UPDATE oc_pedidos SET status='separado', separado_por=?, separado_em=? WHERE id=? AND status!='separado'",
+                                   (quem, agora, ped['id']))
+                usadas.append(f"#{ped['id']} {ped['fornecedor']}: " + ', '.join(f'{d} {q:g}' for d, q in a.items()))
+            db.commit(); db.close()
+            flash(f'{g["nome"]}: {total:g} separado(s), tirado(s) das notas mais antigas — ' + '; '.join(usadas) + '.', 'success')
+            return redirect(url_for('oc_lista'))
+        db.close()
+        return render_template('oc_separar_produto.html', g=g, livre=livre, fontes=fontes, outras=outras,
+                               pdvs=PDVS_SEP, tipo=tipo, ref=ref, TIPOS=TIPOS)
+
     # ── Alertas de divergência (comprador) ─────────────────────────────────
     @app.route('/compras-pedidos/divergencias')
     def oc_divergencias():

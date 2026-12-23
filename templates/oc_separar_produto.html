@@ -1,0 +1,99 @@
+{% extends "base.html" %}
+{% block title %}Separar · {{ g.nome }}{% endblock %}
+{% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
+{% block content %}
+<div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-box-arrow-right me-2"></i>Separar · {{ g.nome }}</h1>
+    <p class="mb-0">Digite quanto vai para cada PDV. O sistema tira das <b>notas mais antigas primeiro</b> e registra em cada uma o que saiu dela.</p>
+  </div>
+  <a href="{{ url_for('oc_lista') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Voltar</a>
+</div>
+
+{% set cabe = [livre, fontes|sum(attribute='qtd')]|min %}
+<div class="row g-3">
+  <div class="col-lg-5">
+    <div class="card shadow-sm h-100">
+      <div class="card-header fw-bold d-flex justify-content-between">
+        <span><i class="bi bi-receipt me-1"></i>Onde está o saldo</span>
+        <span>Livre na Central: <span class="fs-5">{{ fmt(cabe) }}</span> {{ g.unidade or '' }}</span>
+      </div>
+      <div class="card-body p-0">
+        <table class="table table-sm align-middle mb-0">
+          <thead class="table-light"><tr><th>Ordem</th><th>Nota</th><th>Chegou</th><th class="text-end">Saldo</th><th>Obs.</th></tr></thead>
+          <tbody>
+          {% for x in fontes %}
+            <tr>
+              <td class="text-muted">{{ loop.index }}º</td>
+              <td><a href="{{ url_for('oc_ver', pid=x.ped.id) }}">#{{ x.ped.id }}</a> {{ x.ped.fornecedor }}{% if x.ped.nf_numero %} <span class="text-muted small">NF {{ x.ped.nf_numero }}</span>{% endif %}</td>
+              <td class="small text-nowrap">{% if x.ped.recebido_em %}{{ x.ped.recebido_em[8:10] }}/{{ x.ped.recebido_em[5:7] }}{% endif %}</td>
+              <td class="text-end fw-bold">{{ fmt(x.qtd) }}</td>
+              <td class="small text-warning-emphasis">{% if x.bloq %}reserva pendente: {{ x.bloq|join(', ') }}{% endif %}</td>
+            </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        {% if outras %}
+        <div class="alert alert-warning small m-2 mb-2">Também há saldo em nota que ainda tem PDV planejado e não foi separada:
+          {% for o in outras %}<a href="{{ url_for('oc_separacao', pid=o.ped.id) }}">#{{ o.ped.id }} {{ o.ped.fornecedor }} ({{ fmt(o.qtd) }})</a>{{ ', ' if not loop.last }}{% endfor %}.
+          Faça primeiro a separação dessa nota.</div>
+        {% endif %}
+        {% if cabe < fontes|sum(attribute='qtd') - 0.005 %}
+        <div class="small text-muted m-2">O estoque da Central é menor que o saldo das notas (houve baixa por outro caminho): vale o livre na Central.</div>
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <div class="col-lg-7">
+    <form method="post" class="card shadow-sm h-100" onsubmit="return confirmar()">
+      <input type="hidden" name="tipo" value="{{ tipo }}"><input type="hidden" name="ref" value="{{ ref }}">
+      <div class="card-header fw-bold"><i class="bi bi-shop me-1"></i>Quanto vai para cada PDV</div>
+      <div class="card-body">
+        <div class="row g-2">
+          {% for d in pdvs %}
+          <div class="col-6 col-md-3">
+            <label class="form-label small mb-0" for="q_{{ loop.index }}">{{ d }}</label>
+            <input id="q_{{ loop.index }}" name="q_{{ d }}" class="form-control text-center q" inputmode="decimal" placeholder="0" onfocus="this.select()">
+          </div>
+          {% endfor %}
+        </div>
+        <div class="d-flex justify-content-between align-items-center mt-3 p-2 rounded bg-light">
+          <span>Total: <b id="tot">0</b></span>
+          <span>Fica na Central: <b id="fica">{{ fmt(cabe) }}</b></span>
+        </div>
+        <div id="previa" class="small text-muted mt-2"></div>
+        <div class="d-flex gap-2 align-items-end flex-wrap mt-3">
+          <div>
+            <label class="form-label fw-semibold mb-0" for="separado_por">Quem separou</label>
+            <input type="text" id="separado_por" name="separado_por" class="form-control" required>
+          </div>
+          <button class="btn btn-primary"><i class="bi bi-truck me-1"></i>Confirmar separação</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+const CABE = {{ cabe }};
+const FONTES = {{ fontes|map(attribute='qtd')|list|tojson }};
+const NOTAS = {{ fontes|map(attribute='ped.id')|list|tojson }};
+const num = s => { s = (s || '').toString().trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
+const br = v => (Math.round(v * 100) / 100).toLocaleString('pt-BR');
+function calc() {
+  const t = [...document.querySelectorAll('.q')].reduce((a, i) => a + num(i.value), 0);
+  document.getElementById('tot').textContent = br(t);
+  const f = document.getElementById('fica'); f.textContent = br(CABE - t); f.classList.toggle('text-danger', CABE - t < -0.005);
+  // prévia de quanto sai de cada nota (mais antiga primeiro)
+  let r = t; const partes = [];
+  FONTES.forEach((q, k) => { if (r > 0.005) { const s = Math.min(q, r); partes.push('#' + NOTAS[k] + ': ' + br(s)); r -= s; } });
+  document.getElementById('previa').textContent = t > 0 ? 'Vai sair de: ' + partes.join(' · ') : '';
+}
+function confirmar() {
+  const t = [...document.querySelectorAll('.q')].reduce((a, i) => a + num(i.value), 0);
+  if (t <= 0) { alert('Informe quanto vai para cada PDV.'); return false; }
+  if (t > CABE + 0.005) { alert('A soma passa do livre na Central.'); return false; }
+  return confirm('Confirmar a separação de ' + br(t) + ' e tirar do Estoque Central?\n' + document.getElementById('previa').textContent);
+}
+document.querySelectorAll('.q').forEach(i => i.addEventListener('input', calc));
+</script>
+{% endblock %}
