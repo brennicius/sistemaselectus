@@ -13,7 +13,7 @@
     <p class="mb-0">{% if ped.status == 'separado' and na_central %}Separação concluída; ficaram {{ na_central }} desta nota na Central, para enviar depois pela "Nova separação do saldo". Última separação por {{ ped.separado_por }} em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}.
     {% elif ped.status == 'separado' %}Nota baixada 100%: última separação por {{ ped.separado_por }} em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}.
     {% else %}Em cada PDV: em cima, o <b>planejado</b> no pedido (não muda); embaixo, o que está sendo <b>enviado</b> (já vem igual ao planejado, mude se precisar).
-    Marque o <b>✔ de cada PDV</b> já separado (ou o ✔ do produto, que marca todos). O PDV sem ✔ fica com a quantidade <b>reservada</b>, fora do saldo da Central, até você voltar e marcar. Avaria e consumo interno também saem da Central.{% endif %}</p>
+    Marque o <b>✔ de cada PDV</b> já montado (ou o ✔ do produto, que marca todos): ao confirmar, sai uma <b>folha por PDV</b> em <b>Separações</b>, para o estoque conferir e despachar. O PDV sem ✔ fica com a quantidade <b>reservada</b>, fora do saldo da Central, até você voltar e marcar. Avaria e consumo interno também saem da Central.{% endif %}</p>
   </div>
   <div class="d-flex gap-2">
     {% if n_saldo %}<a href="{{ url_for('oc_separacao_saldo', pid=ped.id) }}" class="btn btn-primary"><i class="bi bi-arrow-repeat me-1"></i>Nova separação do saldo ({{ n_saldo }})</a>{% endif %}

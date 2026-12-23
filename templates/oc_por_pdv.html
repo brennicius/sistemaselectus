@@ -7,7 +7,8 @@
     <h1><i class="bi bi-shop me-2"></i>{{ pdv }}</h1>
     <p class="mb-0">O que está separado na Central esperando ir para o {{ pdv }}, o que está planejado em nota ainda não separada e o que vem em pedido aguardando entrega.</p>
   </div>
-  <a href="{{ url_for('oc_lista') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Pedidos de Compra</a>
+  <div class="d-flex gap-2"><a href="{{ url_for('oc_envios', pdv=pdv) }}" class="btn btn-outline-primary"><i class="bi bi-box-seam me-1"></i>Separações do {{ pdv }}</a>
+  <a href="{{ url_for('oc_lista') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Pedidos de Compra</a></div>
 </div>
 
 <div class="d-flex gap-2 flex-wrap mb-3">
@@ -18,7 +19,7 @@
 
 <form method="post" class="card shadow-sm mb-3" onsubmit="return confirmar()">
   <div class="card-header fw-bold d-flex justify-content-between align-items-center flex-wrap gap-2">
-    <span><i class="bi bi-bookmark-fill me-1 text-primary"></i>Reservado · separado na Central, esperando sair</span>
+    <span><i class="bi bi-bookmark-fill me-1 text-primary"></i>Reservado · guardado na Central para o {{ pdv }}, ainda sem folha de separação</span>
     <span class="badge bg-primary">{{ d.reservado|length }} produto(s)</span>
   </div>
   {% if d.reservado %}
@@ -41,11 +42,11 @@
   </div></div>
   <div class="card-footer d-flex gap-2 align-items-end flex-wrap">
     <div>
-      <label class="form-label small fw-semibold mb-0" for="quem">Quem confirmou o envio</label>
+      <label class="form-label small fw-semibold mb-0" for="quem">Quem montou</label>
       <input type="text" id="quem" name="quem" class="form-control" required>
     </div>
-    <button class="btn btn-success"><i class="bi bi-truck me-1"></i>Confirmar envio para {{ pdv }}</button>
-    <span class="small text-muted">Dá o ✔ deste PDV nas notas marcadas. O estoque da Central não muda: a reserva já tinha saído dele.</span>
+    <button class="btn btn-success"><i class="bi bi-box-seam me-1"></i>Montar separação para {{ pdv }}</button>
+    <span class="small text-muted">Gera a folha do {{ pdv }} <b>Em espera</b> em Separações, para o estoque conferir e despachar. O estoque da Central não muda: a reserva já tinha saído dele.</span>
   </div>
   {% else %}
   <div class="card-body text-muted">Nada reservado para o {{ pdv }}.</div>
@@ -90,7 +91,7 @@ if (todos) todos.addEventListener('change', () => document.querySelectorAll('#re
 function confirmar() {
   const n = document.querySelectorAll('#res .it:checked').length;
   if (!n) { alert('Marque os produtos que saíram para o {{ pdv }}.'); return false; }
-  return confirm('Confirmar que ' + n + ' produto(s) saíram da Central para o {{ pdv }}?');
+  return confirm('Montar a separação do {{ pdv }} com ' + n + ' produto(s)?');
 }
 </script>
 {% endblock %}

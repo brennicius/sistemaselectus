@@ -1,0 +1,52 @@
+{% extends "base.html" %}
+{% block title %}Separações{% endblock %}
+{% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
+{% macro dt(v) %}{% if v %}{{ v[8:10] }}/{{ v[5:7] }} {{ v[11:16] }}{% endif %}{% endmacro %}
+{% block content %}
+<div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-box-seam me-2"></i>Separações</h1>
+    <p class="mb-0">Uma folha por PDV. Quem monta a separação gera a folha <b>Em espera</b>; o estoque confere produto por produto e conclui.
+      O que faltou fica <b>Pendente</b> (mandar depois) ou volta para a Central.</p>
+  </div>
+  <a href="{{ url_for('oc_lista') }}" class="btn btn-outline-secondary"><i class="bi bi-cart3 me-1"></i>Pedidos de Compra</a>
+</div>
+
+<ul class="nav nav-tabs mb-0">
+  {% for k, nome in ENV_STATUS.items() %}
+  <li class="nav-item"><a class="nav-link {{ 'active fw-semibold' if aba == k }}" href="{{ url_for('oc_envios', aba=k, pdv=pdv or None) }}">
+    {{ nome }} <span class="badge {{ 'bg-warning text-dark' if k == 'espera' and cont[k] else 'bg-danger' if k == 'pendente' and cont[k] else 'bg-secondary' }}">{{ cont[k] }}</span></a></li>
+  {% endfor %}
+</ul>
+<div class="card shadow-sm border-top-0 rounded-top-0">
+  <div class="card-body py-2 d-flex gap-2 flex-wrap align-items-center">
+    <span class="small text-muted">PDV:</span>
+    <a href="{{ url_for('oc_envios', aba=aba) }}" class="btn btn-sm {{ 'btn-primary' if not pdv else 'btn-outline-primary' }}">Todos</a>
+    {% for d in pdvs %}<a href="{{ url_for('oc_envios', aba=aba, pdv=d) }}" class="btn btn-sm {{ 'btn-primary' if pdv == d else 'btn-outline-primary' }}">{{ d }}</a>{% endfor %}
+  </div>
+  {% if envs %}
+  <div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">
+    <thead class="table-dark"><tr><th>#</th><th>PDV</th><th class="text-end">Produtos</th><th class="text-end">Unidades</th><th>Notas</th>
+      <th>Montada</th>{% if aba != 'espera' %}<th>Conferida</th>{% endif %}{% if aba == 'pendente' %}<th class="text-end">Falta mandar</th>{% endif %}<th></th></tr></thead>
+    <tbody>
+    {% for e in envs %}
+      <tr>
+        <td class="fw-bold">{{ e.id }}</td>
+        <td class="fw-semibold">{{ e.pdv }}</td>
+        <td class="text-end">{{ e.n_itens }}</td>
+        <td class="text-end">{{ fmt(e.total) }}</td>
+        <td class="small">{% for n in (e.notas or '').split(',') if n %}#{{ n }}{{ ', ' if not loop.last }}{% endfor %}</td>
+        <td class="small">{{ e.montado_por }} · {{ dt(e.montado_em) }}</td>
+        {% if aba != 'espera' %}<td class="small">{{ e.conferido_por or '' }} · {{ dt(e.conferido_em) }}</td>{% endif %}
+        {% if aba == 'pendente' %}<td class="text-end fw-bold text-danger">{{ fmt(e.falta_pend) }}</td>{% endif %}
+        <td class="text-end"><a href="{{ url_for('oc_envio', eid=e.id) }}" class="btn btn-sm {{ 'btn-success' if aba == 'espera' else 'btn-warning' if aba == 'pendente' else 'btn-outline-secondary' }} py-0">
+          {{ 'Conferir' if aba == 'espera' else 'Resolver' if aba == 'pendente' else 'Abrir' }}</a></td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  {% else %}
+  <div class="card-body text-muted">Nenhuma separação {{ ENV_STATUS[aba]|lower }}{{ ' para o ' ~ pdv if pdv }}.</div>
+  {% endif %}
+</div>
+{% endblock %}

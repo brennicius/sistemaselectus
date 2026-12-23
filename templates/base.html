@@ -161,9 +161,13 @@
     <a href="{{ url_for('sg_tela') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('sg_') }}">
       <i class="bi bi-lightbulb"></i> Sugestão de Compras
     </a>
-    <a href="{{ url_for('oc_lista') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('oc_') and request.endpoint != 'oc_divergencias' }}" style="justify-content:space-between">
+    <a href="{{ url_for('oc_lista') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('oc_') and request.endpoint != 'oc_divergencias' and not request.endpoint.startswith('oc_envio') }}" style="justify-content:space-between">
       <span><i class="bi bi-cart3 me-2"></i>Pedidos de Compra</span>
       {% if n_oc_abertos > 0 %}<span class="badge bg-warning text-dark" title="Aguardando entrega">{{ n_oc_abertos }}</span>{% endif %}
+    </a>
+    <a href="{{ url_for('oc_envios') }}" class="{{ 'active' if request.endpoint and request.endpoint.startswith('oc_envio') }}" style="justify-content:space-between;padding-left:2.5rem" title="Separações por PDV em espera ou pendentes">
+      <span><i class="bi bi-box-seam"></i> Separações</span>
+      {% if n_oc_envios %}<span class="badge bg-warning text-dark">{{ n_oc_envios }}</span>{% endif %}
     </a>
     {% if n_oc_sem_sep > 0 %}
     <a href="{{ url_for('oc_lista') }}#sem-separacao" style="justify-content:space-between;padding-left:2.5rem" title="Produtos com saldo na Central sem planejado para nenhum PDV">
