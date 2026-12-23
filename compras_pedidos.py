@@ -891,10 +891,11 @@ def register(app, get_db, cafe_insumos=None):
         na_central = _na_central_por_pedido(db)
         fornecedores = [r[0] for r in db.execute(
             'SELECT DISTINCT fornecedor FROM oc_pedidos ORDER BY fornecedor COLLATE NOCASE').fetchall()]
+        por_pdv = {d: {k: len(v) for k, v in x.items()} for d, x in _por_pdv(db).items()}
         db.close()
         return render_template('oc_lista.html', pedidos=peds, TIPOS=TIPOS, STATUS=STATUS,
                                tipo=tipo, status=status, ndiv=ndiv, sem_sep=sem_sep, fornecedores=fornecedores,
-                               na_central=na_central,
+                               na_central=na_central, por_pdv=por_pdv,
                                fornecedor=forn, de=de, ate=ate,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
@@ -1697,6 +1698,77 @@ def register(app, get_db, cafe_insumos=None):
             return redirect(url_for('oc_separacao_saldo', pid=pid) if not feitos else url_for('oc_separacao', pid=pid))
         db.close()
         return render_template('oc_separacao_saldo.html', ped=ped, itens=itens, pdvs=PDVS_SEP, TIPOS=TIPOS)
+
+    # ── Por PDV: o que está reservado / planejado / a caminho para cada PDV ──────────
+    PDVS_TODOS = _pdvs_sep('revenda')
+
+    def _por_pdv(db, pdv=None):
+        """Linhas por PDV: reservado (já separado na Central, esperando sair), planejado em nota recebida
+        e ainda não separada, e em pedido aguardando entrega."""
+        res = {d: {'reservado': [], 'planejado': [], 'caminho': []} for d in PDVS_TODOS}
+        for p in db.execute("""SELECT id FROM oc_pedidos WHERE tipo IN ('revenda','cafe')
+                               AND status IN ('aberto','recebido') ORDER BY id""").fetchall():
+            ped, itens = _carregar(db, p['id'])
+            pdvs = _pdvs_sep(ped['tipo'])
+            for it in itens:
+                for d in pdvs:
+                    if pdv and d != pdv:
+                        continue
+                    x = it['dist'].get(d) or {}
+                    linha = {'ped': ped, 'it': it, 'nome': it['nome'], 'unidade': it['unidade'], 'ref_id': it['ref_id']}
+                    if ped['status'] == 'aberto':
+                        if (x.get('qtd_pedida') or 0) > TOL:
+                            res[d]['caminho'].append({**linha, 'qtd': x['qtd_pedida']})
+                    elif it['sep_em'] or x.get('sep_em'):
+                        continue
+                    elif (x.get('qtd_reservada') or 0) > TOL:
+                        res[d]['reservado'].append({**linha, 'qtd': x['qtd_reservada']})
+                    elif not it['iniciado'] and x.get('qtd_reservada') is None and (x.get('qtd_pedida') or 0) > TOL:
+                        res[d]['planejado'].append({**linha, 'qtd': x['qtd_pedida']})
+        return res
+
+    @app.route('/compras-pedidos/pdv/<pdv>', methods=['GET', 'POST'])
+    def oc_por_pdv(pdv):
+        if pdv not in PDVS_TODOS:
+            return redirect(url_for('oc_lista'))
+        db = get_db(); init_tables(db)
+        if request.method == 'POST':
+            f = request.form
+            quem = (f.get('quem') or '').strip()
+            marc = set(f.getlist('item'))
+            if not quem:
+                db.close(); flash('Informe quem confirmou o envio.', 'danger')
+                return redirect(url_for('oc_por_pdv', pdv=pdv))
+            if not marc:
+                db.close(); flash('Marque os produtos que saíram para o PDV.', 'warning')
+                return redirect(url_for('oc_por_pdv', pdv=pdv))
+            agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+            feitos, notas = [], set()
+            for l in _por_pdv(db, pdv)[pdv]['reservado']:
+                it, ped = l['it'], l['ped']
+                if str(it['id']) not in marc:
+                    continue
+                pdvs = _pdvs_sep(ped['tipo'])
+                _planejar(it, pdvs)
+                # mantém como estão os outros PDVs ainda abertos deste produto; só este recebe o ✔
+                qs = {d: it['sug'][d] for d in pdvs if not (it['dist'].get(d) or {}).get('sep_em')}
+                qs[pdv] = l['qtd']
+                _separar_item(db, ped, it, qs, [pdv], it['qtd_avaria'] or 0, it['qtd_consumo'] or 0, None, quem, agora)
+                feitos.append(f'{it["nome"]} {l["qtd"]:g}'); notas.add(ped['id'])
+            fechadas = []
+            for pid in sorted(notas):
+                if not db.execute('SELECT 1 FROM oc_itens WHERE pedido_id=? AND sep_em IS NULL', (pid,)).fetchone():
+                    db.execute("UPDATE oc_pedidos SET status='separado', separado_por=?, separado_em=? WHERE id=? AND status!='separado'",
+                               (quem, agora, pid))
+                    fechadas.append(f'#{pid}')
+            db.commit(); db.close()
+            flash(f'Envio para {pdv} confirmado: ' + ', '.join(feitos) + '.'
+                  + (' Nota(s) baixada(s) 100%: ' + ', '.join(fechadas) + '.' if fechadas else ''), 'success')
+            return redirect(url_for('oc_por_pdv', pdv=pdv))
+        dados = _por_pdv(db)
+        db.close()
+        cont = {d: len(v['reservado']) + len(v['planejado']) + len(v['caminho']) for d, v in dados.items()}
+        return render_template('oc_por_pdv.html', pdv=pdv, d=dados[pdv], pdvs=PDVS_TODOS, cont=cont, TIPOS=TIPOS)
 
     # ── Separar por produto: o saldo livre sai das notas mais antigas primeiro ──────
     def _fontes_produto(db, tipo, ref):

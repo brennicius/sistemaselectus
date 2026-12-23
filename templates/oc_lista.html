@@ -59,6 +59,18 @@ document.getElementById('filtro-sem-sep').addEventListener('input', e => {
 </script>
 {% endif %}
 
+{% if por_pdv %}
+<div class="d-flex gap-2 align-items-center flex-wrap mb-3">
+  <span class="small fw-semibold text-muted me-1"><i class="bi bi-shop me-1"></i>Por PDV:</span>
+  {% for d, c in por_pdv.items() %}
+    {% set n = c.reservado + c.planejado + c.caminho %}
+    <a href="{{ url_for('oc_por_pdv', pdv=d) }}" class="btn btn-sm {{ 'btn-outline-primary' if n else 'btn-outline-secondary opacity-50' }}"
+       title="{{ c.reservado }} reservado · {{ c.planejado }} planejado · {{ c.caminho }} aguardando entrega">{{ d }}{% if c.reservado %} <span class="badge bg-primary">{{ c.reservado }}</span>{% endif %}{% if c.planejado + c.caminho %} <span class="badge bg-secondary">{{ c.planejado + c.caminho }}</span>{% endif %}</a>
+  {% endfor %}
+  <span class="small text-muted"><span class="badge bg-primary">n</span> reservado · <span class="badge bg-secondary">n</span> planejado/a caminho</span>
+</div>
+{% endif %}
+
 <form class="d-flex gap-2 mb-3 flex-wrap" method="get">
   <select name="tipo" class="form-select form-select-sm" style="max-width:200px" onchange="this.form.submit()">
     <option value="">Todos os tipos</option>

@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}{{ pdv }} · reservado e planejado{% endblock %}
+{% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
+{% block content %}
+<div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
+  <div>
+    <h1><i class="bi bi-shop me-2"></i>{{ pdv }}</h1>
+    <p class="mb-0">O que está separado na Central esperando ir para o {{ pdv }}, o que está planejado em nota ainda não separada e o que vem em pedido aguardando entrega.</p>
+  </div>
+  <a href="{{ url_for('oc_lista') }}" class="btn btn-outline-secondary"><i class="bi bi-arrow-left me-1"></i>Pedidos de Compra</a>
+</div>
+
+<div class="d-flex gap-2 flex-wrap mb-3">
+  {% for x in pdvs %}
+    <a href="{{ url_for('oc_por_pdv', pdv=x) }}" class="btn btn-sm {{ 'btn-primary' if x == pdv else 'btn-outline-primary' if cont[x] else 'btn-outline-secondary opacity-50' }}">{{ x }}{% if cont[x] %} ({{ cont[x] }}){% endif %}</a>
+  {% endfor %}
+</div>
+
+<form method="post" class="card shadow-sm mb-3" onsubmit="return confirmar()">
+  <div class="card-header fw-bold d-flex justify-content-between align-items-center flex-wrap gap-2">
+    <span><i class="bi bi-bookmark-fill me-1 text-primary"></i>Reservado · separado na Central, esperando sair</span>
+    <span class="badge bg-primary">{{ d.reservado|length }} produto(s)</span>
+  </div>
+  {% if d.reservado %}
+  <div class="card-body p-0"><div class="table-responsive">
+    <table class="table table-sm align-middle mb-0" id="res">
+      <thead class="table-light"><tr>
+        <th class="text-center" style="width:3rem"><input type="checkbox" class="form-check-input" id="todos" aria-label="Marcar todos" checked></th>
+        <th>Produto</th><th class="text-end">Qtd.</th><th>Pedido de compra</th></tr></thead>
+      <tbody>
+      {% for l in d.reservado|sort(attribute='nome') %}
+        <tr>
+          <td class="text-center"><input type="checkbox" name="item" value="{{ l.it.id }}" class="form-check-input it" checked aria-label="{{ l.nome }}"></td>
+          <td class="fw-semibold">{{ l.nome }}</td>
+          <td class="text-end fw-bold text-nowrap">{{ fmt(l.qtd) }} <span class="small text-muted fw-normal">{{ l.unidade or '' }}</span></td>
+          <td><a href="{{ url_for('oc_separacao', pid=l.ped.id) }}">#{{ l.ped.id }}</a> {{ l.ped.fornecedor }}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div></div>
+  <div class="card-footer d-flex gap-2 align-items-end flex-wrap">
+    <div>
+      <label class="form-label small fw-semibold mb-0" for="quem">Quem confirmou o envio</label>
+      <input type="text" id="quem" name="quem" class="form-control" required>
+    </div>
+    <button class="btn btn-success"><i class="bi bi-truck me-1"></i>Confirmar envio para {{ pdv }}</button>
+    <span class="small text-muted">Dá o ✔ deste PDV nas notas marcadas. O estoque da Central não muda: a reserva já tinha saído dele.</span>
+  </div>
+  {% else %}
+  <div class="card-body text-muted">Nada reservado para o {{ pdv }}.</div>
+  {% endif %}
+</form>
+
+<div class="row g-3">
+  <div class="col-lg-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header fw-bold d-flex justify-content-between"><span><i class="bi bi-clipboard me-1"></i>Planejado · nota recebida, ainda não separada</span>
+        <span class="badge bg-secondary">{{ d.planejado|length }}</span></div>
+      {% if d.planejado %}
+      <div class="card-body p-0"><table class="table table-sm mb-0">
+        <thead class="table-light"><tr><th>Produto</th><th class="text-end">Qtd.</th><th>Pedido</th><th></th></tr></thead>
+        <tbody>{% for l in d.planejado|sort(attribute='nome') %}
+          <tr><td>{{ l.nome }}</td><td class="text-end fw-semibold">{{ fmt(l.qtd) }}</td>
+            <td>#{{ l.ped.id }} {{ l.ped.fornecedor }}</td>
+            <td class="text-end"><a href="{{ url_for('oc_separacao', pid=l.ped.id) }}" class="btn btn-sm btn-outline-success py-0">Separar</a></td></tr>
+        {% endfor %}</tbody></table></div>
+      {% else %}<div class="card-body text-muted small">Nada planejado.</div>{% endif %}
+    </div>
+  </div>
+  <div class="col-lg-6">
+    <div class="card shadow-sm h-100">
+      <div class="card-header fw-bold d-flex justify-content-between"><span><i class="bi bi-truck me-1"></i>A caminho · pedido aguardando entrega</span>
+        <span class="badge bg-secondary">{{ d.caminho|length }}</span></div>
+      {% if d.caminho %}
+      <div class="card-body p-0"><table class="table table-sm mb-0">
+        <thead class="table-light"><tr><th>Produto</th><th class="text-end">Qtd.</th><th>Pedido</th><th>Chegada</th></tr></thead>
+        <tbody>{% for l in d.caminho|sort(attribute='nome') %}
+          <tr><td>{{ l.nome }}</td><td class="text-end fw-semibold">{{ fmt(l.qtd) }}</td>
+            <td><a href="{{ url_for('oc_ver', pid=l.ped.id) }}">#{{ l.ped.id }}</a> {{ l.ped.fornecedor }}</td>
+            <td class="small">{% if l.ped.data_prevista %}{{ l.ped.data_prevista[8:10] }}/{{ l.ped.data_prevista[5:7] }}{% endif %}</td></tr>
+        {% endfor %}</tbody></table></div>
+      {% else %}<div class="card-body text-muted small">Nenhum pedido a caminho para este PDV.</div>{% endif %}
+    </div>
+  </div>
+</div>
+<script>
+const todos = document.getElementById('todos');
+if (todos) todos.addEventListener('change', () => document.querySelectorAll('#res .it').forEach(i => i.checked = todos.checked));
+function confirmar() {
+  const n = document.querySelectorAll('#res .it:checked').length;
+  if (!n) { alert('Marque os produtos que saíram para o {{ pdv }}.'); return false; }
+  return confirm('Confirmar que ' + n + ' produto(s) saíram da Central para o {{ pdv }}?');
+}
+</script>
+{% endblock %}
