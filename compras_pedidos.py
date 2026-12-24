@@ -332,6 +332,8 @@ def init_tables(db):
                       obs_baixa=REPLACE(obs_baixa, 'Sobra usada/distribuída sem envio para PDV', 'Ajuste de inventário: sobra sem destino conhecido')
                       WHERE id=?''', (l[2], l[2], l[1]))
         db.execute("UPDATE oc_sep_log SET destino='Ajuste de inventário', obs='Ajuste de inventário: sobra sem destino conhecido (zerada a pedido do Antonio em 23/12)' WHERE id=?", (l[0],))
+    # 24/12/2026: o nome da nota de inventário #20 foi gravado com o acento codificado errado
+    db.execute("UPDATE oc_pedidos SET fornecedor='Contagem de inventário 24/12' WHERE fornecedor='Contagem de invent%E1rio 24/12'")
     db.commit()
     _iniciar_precos(db)
     _iniciar_packs(db)
