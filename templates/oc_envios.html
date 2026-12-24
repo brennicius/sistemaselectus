@@ -13,6 +13,8 @@
 </div>
 
 <ul class="nav nav-tabs mb-0">
+  <li class="nav-item"><a class="nav-link {{ 'active fw-semibold' if aba == 'asep' }}" href="{{ url_for('oc_envios', aba='asep', pdv=pdv or None) }}"
+     title="Notas recebidas com produto planejado para os PDVs, ainda não separado">A separar <span class="badge {{ 'bg-success' if cont.asep else 'bg-secondary' }}">{{ cont.asep }}</span></a></li>
   <li class="nav-item"><a class="nav-link {{ 'active fw-semibold' if aba == 'reservado' }}" href="{{ url_for('oc_envios', aba='reservado', pdv=pdv or None) }}"
      title="Guardado na Central para o PDV, ainda sem folha">Reservado <span class="badge {{ 'bg-primary' if cont.reservado else 'bg-secondary' }}">{{ cont.reservado }}</span></a></li>
   {% for k, nome in ENV_STATUS.items() %}
@@ -26,7 +28,34 @@
     <a href="{{ url_for('oc_envios', aba=aba) }}" class="btn btn-sm {{ 'btn-primary' if not pdv else 'btn-outline-primary' }}">Todos</a>
     {% for d in pdvs %}<a href="{{ url_for('oc_envios', aba=aba, pdv=d) }}" class="btn btn-sm {{ 'btn-primary' if pdv == d else 'btn-outline-primary' }}">{{ d }}</a>{% endfor %}
   </div>
-  {% if aba == 'reservado' %}
+  {% if aba == 'asep' %}
+    {% if asep %}
+    <div class="card-body pt-0 d-flex flex-column gap-3">
+    {% for pid, n in asep.items() %}
+      <div class="card border-success">
+        <div class="card-header d-flex justify-content-between align-items-center flex-wrap gap-2">
+          <span class="fw-bold"><i class="bi bi-truck text-success me-1"></i>Nota #{{ pid }} · {{ n.ped.fornecedor }}
+            <span class="small fw-normal text-muted ms-1">recebida {{ dt(n.ped.recebido_em) }}{% if n.ped.recebido_por %} por {{ n.ped.recebido_por }}{% endif %}</span></span>
+          <span class="small text-muted">{{ n.itens|length }} produto(s) · {{ fmt(n.un) }} un. para {{ n.pdvs|join(', ') }}</span>
+        </div>
+        <div class="table-responsive"><table class="table table-sm mb-0 align-middle">
+          <thead class="table-light"><tr><th>Produto</th>{% for d in n.pdvs %}<th class="text-end">{{ d }}</th>{% endfor %}</tr></thead>
+          <tbody>{% for nome, x in n.itens|dictsort %}
+            <tr><td class="fw-semibold">{{ nome }} <span class="small text-muted fw-normal">{{ x.unidade or '' }}</span></td>
+              {% for d in n.pdvs %}<td class="text-end {{ 'fw-bold' if x.q.get(d) else 'text-muted' }}">{{ fmt(x.q.get(d)) if x.q.get(d) else '–' }}</td>{% endfor %}</tr>
+          {% endfor %}</tbody>
+        </table></div>
+        <div class="card-footer d-flex gap-2 align-items-center flex-wrap">
+          <a href="{{ url_for('oc_separacao', pid=pid) }}" class="btn btn-sm btn-success"><i class="bi bi-diagram-3 me-1"></i>Separar</a>
+          <span class="small text-muted">Abre a separação da nota: marque o ✔ e <b>Confirmar separação</b> (sai a folha Em espera) ou <b>Só reservar</b> (vai para a aba Reservado).</span>
+        </div>
+      </div>
+    {% endfor %}
+    </div>
+    {% else %}
+    <div class="card-body text-muted">Nenhuma nota recebida esperando separação{{ ' para o ' ~ pdv if pdv }}.</div>
+    {% endif %}
+  {% elif aba == 'reservado' %}
     {% if reservas %}
     <div class="card-body pt-0"><div class="row g-3">
     {% for d, ls in reservas.items() %}
@@ -50,6 +79,8 @@
             <button class="btn btn-sm btn-success"><i class="bi bi-box-seam me-1"></i>Montar separação</button>
             <button class="btn btn-sm btn-outline-success" name="imprimir" value="1" title="Monta a folha e já abre a impressão (dá para salvar em PDF)"><i class="bi bi-printer me-1"></i>Montar e imprimir</button>
             <a href="{{ url_for('oc_por_pdv', pdv=d) }}" class="btn btn-sm btn-outline-secondary">Escolher produtos</a>
+            <button class="btn btn-sm btn-outline-danger ms-auto" formaction="{{ url_for('oc_desfazer_reserva', pdv=d) }}" formnovalidate
+                    onclick="return desfazer(this.form, {{ d|tojson }})" title="Volta tudo para o estoque da Central e a nota para A separar"><i class="bi bi-arrow-counterclockwise me-1"></i>Desfazer reserva</button>
             <span class="small text-muted">Gera a folha Em espera com tudo o que está reservado para o {{ d }}.</span>
           </div>
         </form>
@@ -85,7 +116,15 @@
   {% endif %}
 </div>
 <script>
+let desfazendo = false;
+function desfazer(f, pdv) {
+  const q = f.quem.value.trim() || (prompt(`Quem está desfazendo a reserva do ${pdv}?`) || '').trim();
+  if (!q) { alert('Informe quem está desfazendo a reserva.'); return false; }
+  if (!confirm(`Desfazer TODA a reserva do ${pdv}? Os produtos voltam para o estoque da Central e a nota volta para "A separar".`)) return false;
+  f.quem.value = q; desfazendo = true; return true;
+}
 function montar(pdv, n) {
+  if (desfazendo) return true;
   return confirm(`Montar a separação do ${pdv} com ${n} produto(s) reservado(s)? Sai a folha Em espera para o estoque conferir.`);
 }
 </script>

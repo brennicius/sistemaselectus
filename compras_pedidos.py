@@ -610,9 +610,8 @@ def _planejar(it, pdvs):
             it['sug'][d] = dist['qtd_separada']
         elif dist and dist['qtd_reservada'] is not None:
             it['sug'][d] = dist['qtd_reservada']
-        elif it['iniciado']:
-            it['sug'][d] = 0
         else:
+            # (inclui o PDV cuja reserva foi desfeita: volta a sugerir o planejado)
             it['sug'][d] = it['plan'][d]
 
 
@@ -911,6 +910,12 @@ def register(app, get_db, cafe_insumos=None):
             na = db.execute("SELECT COUNT(*) FROM oc_pedidos WHERE status='aberto'").fetchone()[0]
             ns = len(_saldo_livre(db))
             nenv = db.execute("SELECT COUNT(*) FROM oc_envios WHERE status IN ('espera','pendente')").fetchone()[0]
+            # notas recebidas com planejado ainda não separado (aba "A separar") também contam no menu Separações
+            nenv += db.execute('''SELECT COUNT(DISTINCT p.id) FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id
+                                  JOIN oc_pedidos p ON p.id=i.pedido_id
+                                  WHERE p.status='recebido' AND p.tipo IN ('revenda','cafe') AND d.destino!='Central'
+                                  AND d.qtd_pedida>0.005 AND d.qtd_reservada IS NULL AND d.sep_em IS NULL
+                                  AND i.sep_em IS NULL AND COALESCE(i.qtd_recebida,0)>0''').fetchone()[0]
             # PDVs com produto reservado (guardado na Central, ainda sem folha) também contam no menu Separações
             nenv += db.execute('''SELECT COUNT(DISTINCT d.destino) FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id
                                   JOIN oc_pedidos p ON p.id=i.pedido_id
@@ -1835,14 +1840,30 @@ def register(app, get_db, cafe_insumos=None):
         pdv = request.args.get('pdv', '')
         db = get_db(); init_tables(db)
         # aba "Reservado": o que está guardado na Central para cada PDV e ainda não virou folha
-        reservas = {d: v['reservado'] for d, v in _por_pdv(db).items() if v['reservado'] and (not pdv or d == pdv)}
-        aba = request.args.get('aba') or ('reservado' if reservas else 'espera')
-        if aba not in ENV_STATUS and aba != 'reservado':
+        porpdv = _por_pdv(db)
+        reservas = {d: v['reservado'] for d, v in porpdv.items() if v['reservado'] and (not pdv or d == pdv)}
+        # aba "A separar": notas recebidas com planejado por PDV que ainda não foi separado nem reservado
+        asep = {}
+        for d, v in porpdv.items():
+            if pdv and d != pdv:
+                continue
+            for l in v['planejado']:
+                n = asep.setdefault(l['ped']['id'], {'ped': l['ped'], 'pdvs': [], 'itens': {}, 'un': 0})
+                if d not in n['pdvs']:
+                    n['pdvs'].append(d)
+                n['itens'].setdefault(l['nome'], {'unidade': l['unidade'], 'q': {}})['q'][d] = l['qtd']
+                n['un'] += l['qtd']
+        for n in asep.values():
+            n['pdvs'].sort(key=PDVS_TODOS.index)
+        asep = dict(sorted(asep.items()))
+        aba = request.args.get('aba') or ('asep' if asep else 'reservado' if reservas else 'espera')
+        if aba not in ENV_STATUS and aba not in ('reservado', 'asep'):
             aba = 'espera'
         filtro, par = (' AND pdv=?', (pdv,)) if pdv else ('', ())
         cont = {k: db.execute('SELECT COUNT(*) FROM oc_envios WHERE status=?' + filtro, (k,) + par).fetchone()[0]
                 for k in ENV_STATUS}
         cont['reservado'] = len(reservas)
+        cont['asep'] = len(asep)
         envs = [dict(r) for r in db.execute(
             '''SELECT e.*, COUNT(l.id) AS n_itens, SUM(l.qtd) AS total,
                       SUM(CASE WHEN l.falta_acao='depois' AND l.resolvido_em IS NULL THEN l.qtd_falta ELSE 0 END) AS falta_pend,
@@ -1852,10 +1873,10 @@ def register(app, get_db, cafe_insumos=None):
                GROUP BY e.id ORDER BY e.id ''' + ('DESC' if aba in ('concluida', 'cancelada') else ''),
             (aba,) + par).fetchall()]
         pdvs = sorted({r[0] for r in db.execute('SELECT DISTINCT pdv FROM oc_envios').fetchall()}
-                      | {d for d, v in _por_pdv(db).items() if v['reservado']})
+                      | {d for d, v in porpdv.items() if v['reservado'] or v['planejado']})
         db.close()
         return render_template('oc_envios.html', envs=envs, aba=aba, pdv=pdv, pdvs=pdvs, cont=cont, ENV_STATUS=ENV_STATUS,
-                               reservas=reservas)
+                               reservas=reservas, asep=asep)
 
     @app.route('/separacoes/<int:eid>', methods=['GET', 'POST'])
     def oc_envio(eid):
@@ -2007,6 +2028,43 @@ def register(app, get_db, cafe_insumos=None):
         db.commit(); db.close()
         return jsonify({'ok': True, 'pedido': pid, 'produtos': len(itens), 'unidades': sum(q for _, q in itens)})
 
+    @app.route('/separacoes/desfazer-reserva/<pdv>', methods=['POST'])
+    def oc_desfazer_reserva(pdv):
+        """Desfaz a reserva de um PDV: o produto volta para o estoque da Central e a nota volta para "A separar"
+        com o planejado de antes (pedido do usuário em 24/12/2026)."""
+        f = request.form
+        quem = (f.get('quem') or '').strip()
+        if not quem:
+            flash('Informe quem está desfazendo a reserva.', 'danger')
+            return redirect(url_for('oc_envios', aba='reservado'))
+        db = get_db(); init_tables(db)
+        marc = set(f.getlist('item'))
+        agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+        feitos = []
+        for l in _por_pdv(db, pdv)[pdv]['reservado']:
+            it, ped, q = l['it'], l['ped'], l['qtd']
+            if marc and str(it['id']) not in marc:
+                continue
+            db.execute('UPDATE oc_distrib SET qtd_reservada=NULL WHERE item_id=? AND destino=?', (it['id'], pdv))
+            if ped['tipo'] == 'revenda' and it['ref_id']:
+                db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)+? WHERE id=?', (q, it['ref_id']))
+            elif ped['tipo'] == 'cafe':
+                ins = _cafe_ins(it['ref_id'])
+                if ins:
+                    db.execute("""INSERT INTO cafe_estoque_entradas (data, origem, local, insumo, qtd_kg, obs)
+                                  VALUES (?,?,?,?,?,?)""", (agora[:10], 'Reserva', 'Central', ins['nome'],
+                                                            round(q * ins['tam_kg'], 4), _obs_cafe(ped['id'], True)))
+            db.execute('INSERT INTO oc_historico (pedido_id, evento, por, motivo, detalhe, em) VALUES (?,?,?,?,?,?)',
+                       (ped['id'], 'reserva_desfeita', quem, f'Reserva do {pdv} desfeita', f'{it["nome"]}: {q:g}', agora))
+            feitos.append(f'{it["nome"]} {q:g}')
+        db.commit(); db.close()
+        if feitos:
+            flash(f'Reserva do {pdv} desfeita: ' + ', '.join(feitos) + '. Voltou para o estoque da Central; '
+                  'a nota volta para "A separar" com o planejado.', 'success')
+        else:
+            flash(f'Nada reservado para o {pdv}.', 'warning')
+        return redirect(url_for('oc_envios'))
+
     # ── Por PDV: o que está reservado / planejado / a caminho para cada PDV ──────────
     PDVS_TODOS = _pdvs_sep('revenda')
 
@@ -2031,7 +2089,8 @@ def register(app, get_db, cafe_insumos=None):
                         continue
                     elif (x.get('qtd_reservada') or 0) > TOL:
                         res[d]['reservado'].append({**linha, 'qtd': x['qtd_reservada']})
-                    elif not it['iniciado'] and x.get('qtd_reservada') is None and (x.get('qtd_pedida') or 0) > TOL:
+                    elif x.get('qtd_reservada') is None and (x.get('qtd_pedida') or 0) > TOL:
+                        # (vale também para produto já começado: reserva desfeita de um PDV volta a ser planejado)
                         res[d]['planejado'].append({**linha, 'qtd': x['qtd_pedida']})
         return res
 
