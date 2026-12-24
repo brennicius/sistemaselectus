@@ -1935,6 +1935,46 @@ def register(app, get_db, cafe_insumos=None):
         return jsonify({'ok': True, 'produtos_zerados': len(antes), 'unidades': sum(r['estoque_atual'] for r in antes),
                         'pedidos_ajustados': [p['id'] for p in peds], 'folhas_ajustadas': [e['id'] for e in envs]})
 
+    @app.route('/compras-pedidos/nota-inventario', methods=['POST'])
+    def oc_nota_inventario():
+        """Cria uma nota de revenda já recebida com o estoque contado na Central que não tem nota por trás
+        (pedido do usuário em 24/12/2026, depois do ajuste geral). NÃO mexe no estoque: só registra a origem,
+        para o saldo poder ser separado por PDV."""
+        f = request.form
+        quem = (f.get('quem') or '').strip()
+        forn = (f.get('fornecedor') or '').strip() or 'Contagem de inventário'
+        if not quem or f.get('confirmo') != 'CRIAR NOTA DE INVENTARIO':
+            return jsonify({'ok': False, 'erro': 'informe quem e a confirmação'}), 400
+        db = get_db(); init_tables(db)
+        livres = _saldo_livre(db, todos=True)
+        agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+        itens = []
+        for r in db.execute("""SELECT id, nome, unidade, estoque_atual, preco FROM estoque_revenda
+                               WHERE pdv='Central' AND COALESCE(estoque_atual,0)>0 ORDER BY categoria, nome""").fetchall():
+            g = livres.get(('revenda', r['id']))
+            ja = round(sum(n['qtd'] for n in g['notas']) + g['plano'], 4) if g else 0   # já coberto por outra nota
+            q = round(r['estoque_atual'] - ja, 4)
+            if q > TOL:
+                itens.append((r, q))
+        if not itens:
+            db.close(); return jsonify({'ok': False, 'erro': 'nenhum estoque sem nota na Central'}), 400
+        pid = db.execute("""INSERT INTO oc_pedidos (tipo, fornecedor, data_pedido, data_prevista, status, obs,
+                                                    recebido_por, recebido_em, obs_recebimento)
+                            VALUES ('revenda', ?, ?, ?, 'recebido', ?, ?, ?, ?)""",
+                         (forn, agora[:10], agora[:10],
+                          'Estoque contado na Central depois do ajuste geral (sem nota de compra); registrado para separar por PDV',
+                          quem, agora, 'Nota de inventário: o estoque já estava lançado na Central, nada foi somado')).lastrowid
+        for r, q in itens:
+            db.execute("""INSERT INTO oc_itens (pedido_id, ref_id, nome, unidade, qtd_pedida, preco_unit, qtd_recebida,
+                                                preco_nf, preco_bruto, revisado)
+                          VALUES (?,?,?,?,?,?,?,?,?,1)""",
+                       (pid, r['id'], r['nome'], r['unidade'] or 'un', q, r['preco'], q, r['preco'], r['preco']))
+        db.execute('INSERT INTO oc_historico (pedido_id, evento, por, motivo, detalhe, em) VALUES (?,?,?,?,?,?)',
+                   (pid, 'nota_inventario', quem, 'Nota criada a partir do estoque contado na Central',
+                    f'{len(itens)} produtos, {sum(q for _, q in itens):g} unidades', agora))
+        db.commit(); db.close()
+        return jsonify({'ok': True, 'pedido': pid, 'produtos': len(itens), 'unidades': sum(q for _, q in itens)})
+
     # ── Por PDV: o que está reservado / planejado / a caminho para cada PDV ──────────
     PDVS_TODOS = _pdvs_sep('revenda')
 
