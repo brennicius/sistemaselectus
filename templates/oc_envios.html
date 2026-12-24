@@ -31,7 +31,7 @@
     <div class="card-body pt-0"><div class="row g-3">
     {% for d, ls in reservas.items() %}
       <div class="col-lg-6">
-        <form method="post" action="{{ url_for('oc_por_pdv', pdv=d) }}" class="card h-100 border-primary" onsubmit="return montar(this, {{ d|tojson }}, {{ ls|length }})">
+        <form method="post" action="{{ url_for('oc_por_pdv', pdv=d) }}" class="card h-100 border-primary" onsubmit="return montar({{ d|tojson }}, {{ ls|length }})">
           <div class="card-header fw-bold d-flex justify-content-between align-items-center">
             <span><i class="bi bi-bookmark-fill text-primary me-1"></i>{{ d }}</span>
             <span class="small fw-normal text-muted">{{ ls|length }} produto(s) · {{ fmt(ls|sum(attribute='qtd')) }} un.</span>
@@ -45,8 +45,10 @@
             {% endfor %}</tbody>
           </table></div>
           <div class="card-footer d-flex gap-2 align-items-center flex-wrap">
-            <input type="hidden" name="quem">
+            <label class="visually-hidden" for="quem_{{ loop.index }}">Quem montou</label>
+            <input type="text" id="quem_{{ loop.index }}" name="quem" class="form-control form-control-sm" style="max-width:11rem" placeholder="Quem montou" required>
             <button class="btn btn-sm btn-success"><i class="bi bi-box-seam me-1"></i>Montar separação</button>
+            <button class="btn btn-sm btn-outline-success" name="imprimir" value="1" title="Monta a folha e já abre a impressão (dá para salvar em PDF)"><i class="bi bi-printer me-1"></i>Montar e imprimir</button>
             <a href="{{ url_for('oc_por_pdv', pdv=d) }}" class="btn btn-sm btn-outline-secondary">Escolher produtos</a>
             <span class="small text-muted">Gera a folha Em espera com tudo o que está reservado para o {{ d }}.</span>
           </div>
@@ -83,10 +85,8 @@
   {% endif %}
 </div>
 <script>
-function montar(f, pdv, n) {
-  const quem = prompt(`Montar a separação do ${pdv} com ${n} produto(s) reservado(s)? Sai a folha Em espera para o estoque conferir.\n\nQuem está montando?`);
-  if (!quem || !quem.trim()) return false;
-  f.quem.value = quem.trim(); return true;
+function montar(pdv, n) {
+  return confirm(`Montar a separação do ${pdv} com ${n} produto(s) reservado(s)? Sai a folha Em espera para o estoque conferir.`);
 }
 </script>
 {% endblock %}

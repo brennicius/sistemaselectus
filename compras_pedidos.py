@@ -2074,7 +2074,8 @@ def register(app, get_db, cafe_insumos=None):
             flash(f'Separação montada para {pdv}: ' + ', '.join(feitos) + '.'
                   + (' Nota(s) baixada(s) 100%: ' + ', '.join(fechadas) + '.' if fechadas else '')
                   + (' Folha em espera para o estoque conferir: ' + ', '.join(env) + '.' if env else ''), 'success')
-            return redirect(url_for('oc_envio', eid=int(env[0].split('#')[1])) if env else url_for('oc_por_pdv', pdv=pdv))
+            return redirect(url_for('oc_envio', eid=int(env[0].split('#')[1]), imprimir=1 if f.get('imprimir') else None)
+                            if env else url_for('oc_por_pdv', pdv=pdv))
         dados = _por_pdv(db)
         db.close()
         cont = {d: len(v['reservado']) + len(v['planejado']) + len(v['caminho']) for d, v in dados.items()}

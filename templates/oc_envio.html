@@ -5,13 +5,18 @@
 {% block content %}
 <style>
 @media print {
-  .sidebar, nav, .no-print, .alert { display: none !important; }
-  .main-content, main { margin: 0 !important; padding: 0 !important; }
+  #sidebar, .sidebar, nav, .no-print, .alert { display: none !important; }
+  #main, .main-content, main { margin: 0 !important; padding: 0 !important; }
+  body { background: #fff !important; }
   #folha input { border: 0; }
   #folha .conf-print { display: table-cell !important; }
   #folha .conf-tela { display: none !important; }
 }
 #folha .conf-print { display: none; border-bottom: 1px solid #000; min-width: 5rem; }
+.so-print { display: none; }
+@media print { .so-print { display: block !important; } .so-print.assin { display: grid !important; } #folha td, #folha th { padding: .45rem .5rem; } }
+.assin { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2rem; margin-top: 2.5rem; font-size: .9rem; }
+.assin div { border-top: 1px solid #000; padding-top: .25rem; }
 #folha tr.faltou td { background: #fff3cd; }
 </style>
 {% set cor = {'espera': 'bg-warning text-dark', 'pendente': 'bg-danger', 'concluida': 'bg-success', 'cancelada': 'bg-secondary', 'ajustada': 'bg-secondary'} %}
@@ -29,6 +34,7 @@
 </div>
 
 {% if e.status == 'espera' %}
+<p class="so-print small mb-2">{{ ls|length }} produto(s) · {{ fmt(ls|sum(attribute='qtd')) }} un. Conferir cada produto e anotar a quantidade na coluna <b>Conferido</b>.</p>
 <form method="post" id="fconf" onsubmit="return confirmar()">
 <input type="hidden" name="acao" value="concluir">
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
@@ -137,4 +143,10 @@ function resolver(f, nome) {
 }
 </script>
 {% endif %}
+<div class="so-print assin">
+  <div>Montado por: <b>{{ e.montado_por }}</b></div>
+  <div>Conferido por:</div>
+  <div>Data / hora:</div>
+</div>
+{% if request.args.get('imprimir') %}<script>window.addEventListener('load', () => setTimeout(() => window.print(), 300));</script>{% endif %}
 {% endblock %}

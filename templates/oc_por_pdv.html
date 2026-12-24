@@ -46,6 +46,7 @@
       <input type="text" id="quem" name="quem" class="form-control" required>
     </div>
     <button class="btn btn-success"><i class="bi bi-box-seam me-1"></i>Montar separação para {{ pdv }}</button>
+    <button class="btn btn-outline-success" name="imprimir" value="1" title="Monta a folha e já abre a impressão (dá para salvar em PDF)"><i class="bi bi-printer me-1"></i>Montar e imprimir</button>
     <span class="small text-muted">Gera a folha do {{ pdv }} <b>Em espera</b> em Separações, para o estoque conferir e despachar. O estoque da Central não muda: a reserva já tinha saído dele.</span>
   </div>
   {% else %}
