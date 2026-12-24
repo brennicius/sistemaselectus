@@ -333,8 +333,9 @@
     </form>
   </div>
 </div>
-<div id="barra-salvar" class="d-none position-fixed bottom-0 end-0 m-3 p-2 rounded shadow bg-white border border-warning d-flex align-items-center gap-2" style="z-index:1050">
-  <i class="bi bi-pencil-square text-warning"></i><span id="n-alt" class="small fw-semibold"></span>
+{# faixa presa ao pé da tela, mas dentro da página: no fim da rolagem ela fica abaixo da última linha, sem cobrir nada #}
+<div id="barra-salvar" class="d-none position-sticky bottom-0 mt-3 py-2 px-3 rounded-top shadow border border-warning border-bottom-0 d-flex align-items-center justify-content-end gap-2 flex-wrap" style="z-index:1020;background:#fff8e1">
+  <i class="bi bi-pencil-square text-warning"></i><span id="n-alt" class="small fw-semibold me-2"></span>
   <button type="button" id="bt-salvar-todas" class="btn btn-sm btn-success" onclick="salvarTodas()"><i class="bi bi-floppy me-1"></i>Salvar todas</button>
   <button type="button" class="btn btn-sm btn-outline-secondary" onclick="descartarTodas()">Descartar</button>
 </div>
