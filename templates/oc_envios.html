@@ -13,6 +13,8 @@
 </div>
 
 <ul class="nav nav-tabs mb-0">
+  <li class="nav-item"><a class="nav-link {{ 'active fw-semibold' if aba == 'reservado' }}" href="{{ url_for('oc_envios', aba='reservado', pdv=pdv or None) }}"
+     title="Guardado na Central para o PDV, ainda sem folha">Reservado <span class="badge {{ 'bg-primary' if cont.reservado else 'bg-secondary' }}">{{ cont.reservado }}</span></a></li>
   {% for k, nome in ENV_STATUS.items() %}
   <li class="nav-item"><a class="nav-link {{ 'active fw-semibold' if aba == k }}" href="{{ url_for('oc_envios', aba=k, pdv=pdv or None) }}">
     {{ nome }} <span class="badge {{ 'bg-warning text-dark' if k == 'espera' and cont[k] else 'bg-danger' if k == 'pendente' and cont[k] else 'bg-secondary' }}">{{ cont[k] }}</span></a></li>
@@ -24,7 +26,38 @@
     <a href="{{ url_for('oc_envios', aba=aba) }}" class="btn btn-sm {{ 'btn-primary' if not pdv else 'btn-outline-primary' }}">Todos</a>
     {% for d in pdvs %}<a href="{{ url_for('oc_envios', aba=aba, pdv=d) }}" class="btn btn-sm {{ 'btn-primary' if pdv == d else 'btn-outline-primary' }}">{{ d }}</a>{% endfor %}
   </div>
-  {% if envs %}
+  {% if aba == 'reservado' %}
+    {% if reservas %}
+    <div class="card-body pt-0"><div class="row g-3">
+    {% for d, ls in reservas.items() %}
+      <div class="col-lg-6">
+        <form method="post" action="{{ url_for('oc_por_pdv', pdv=d) }}" class="card h-100 border-primary" onsubmit="return montar(this, {{ d|tojson }}, {{ ls|length }})">
+          <div class="card-header fw-bold d-flex justify-content-between align-items-center">
+            <span><i class="bi bi-bookmark-fill text-primary me-1"></i>{{ d }}</span>
+            <span class="small fw-normal text-muted">{{ ls|length }} produto(s) · {{ fmt(ls|sum(attribute='qtd')) }} un.</span>
+          </div>
+          <div class="card-body p-0"><table class="table table-sm mb-0 align-middle">
+            <thead class="table-light"><tr><th>Produto</th><th class="text-end">Reservado</th><th>Nota</th></tr></thead>
+            <tbody>{% for l in ls|sort(attribute='nome') %}
+              <tr><td class="fw-semibold">{{ l.nome }}<input type="hidden" name="item" value="{{ l.it.id }}"></td>
+                <td class="text-end fw-bold">{{ fmt(l.qtd) }} <span class="small text-muted fw-normal">{{ l.unidade or '' }}</span></td>
+                <td class="small"><a href="{{ url_for('oc_separacao', pid=l.ped.id) }}">#{{ l.ped.id }}</a> {{ l.ped.fornecedor }}</td></tr>
+            {% endfor %}</tbody>
+          </table></div>
+          <div class="card-footer d-flex gap-2 align-items-center flex-wrap">
+            <input type="hidden" name="quem">
+            <button class="btn btn-sm btn-success"><i class="bi bi-box-seam me-1"></i>Montar separação</button>
+            <a href="{{ url_for('oc_por_pdv', pdv=d) }}" class="btn btn-sm btn-outline-secondary">Escolher produtos</a>
+            <span class="small text-muted">Gera a folha Em espera com tudo o que está reservado para o {{ d }}.</span>
+          </div>
+        </form>
+      </div>
+    {% endfor %}
+    </div></div>
+    {% else %}
+    <div class="card-body text-muted">Nada reservado{{ ' para o ' ~ pdv if pdv }}. Para reservar, digite as quantidades na separação da nota e clique em <b>Só reservar</b>.</div>
+    {% endif %}
+  {% elif envs %}
   <div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">
     <thead class="table-dark"><tr><th>#</th><th>PDV</th><th class="text-end">Produtos</th><th class="text-end">Unidades</th><th>Notas</th>
       <th>Montada</th>{% if aba != 'espera' %}<th>Conferida</th>{% endif %}{% if aba == 'pendente' %}<th class="text-end">Falta mandar</th>{% endif %}<th></th></tr></thead>
@@ -49,4 +82,11 @@
   <div class="card-body text-muted">Nenhuma separação {{ ENV_STATUS[aba]|lower }}{{ ' para o ' ~ pdv if pdv }}.</div>
   {% endif %}
 </div>
+<script>
+function montar(f, pdv, n) {
+  const quem = prompt(`Montar a separação do ${pdv} com ${n} produto(s) reservado(s)? Sai a folha Em espera para o estoque conferir.\n\nQuem está montando?`);
+  if (!quem || !quem.trim()) return false;
+  f.quem.value = quem.trim(); return true;
+}
+</script>
 {% endblock %}

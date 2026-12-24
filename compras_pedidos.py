@@ -911,6 +911,11 @@ def register(app, get_db, cafe_insumos=None):
             na = db.execute("SELECT COUNT(*) FROM oc_pedidos WHERE status='aberto'").fetchone()[0]
             ns = len(_saldo_livre(db))
             nenv = db.execute("SELECT COUNT(*) FROM oc_envios WHERE status IN ('espera','pendente')").fetchone()[0]
+            # PDVs com produto reservado (guardado na Central, ainda sem folha) também contam no menu Separações
+            nenv += db.execute('''SELECT COUNT(DISTINCT d.destino) FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id
+                                  JOIN oc_pedidos p ON p.id=i.pedido_id
+                                  WHERE p.status='recebido' AND p.tipo IN ('revenda','cafe') AND d.destino!='Central'
+                                  AND d.qtd_reservada>0.005 AND d.sep_em IS NULL AND i.sep_em IS NULL''').fetchone()[0]
             db.close()
         except Exception:
             n, na, ns, nenv = 0, 0, 0, 0
@@ -1827,14 +1832,17 @@ def register(app, get_db, cafe_insumos=None):
 
     @app.route('/separacoes')
     def oc_envios():
-        aba = request.args.get('aba', 'espera')
-        if aba not in ENV_STATUS:
-            aba = 'espera'
         pdv = request.args.get('pdv', '')
         db = get_db(); init_tables(db)
+        # aba "Reservado": o que está guardado na Central para cada PDV e ainda não virou folha
+        reservas = {d: v['reservado'] for d, v in _por_pdv(db).items() if v['reservado'] and (not pdv or d == pdv)}
+        aba = request.args.get('aba') or ('reservado' if reservas else 'espera')
+        if aba not in ENV_STATUS and aba != 'reservado':
+            aba = 'espera'
         filtro, par = (' AND pdv=?', (pdv,)) if pdv else ('', ())
         cont = {k: db.execute('SELECT COUNT(*) FROM oc_envios WHERE status=?' + filtro, (k,) + par).fetchone()[0]
                 for k in ENV_STATUS}
+        cont['reservado'] = len(reservas)
         envs = [dict(r) for r in db.execute(
             '''SELECT e.*, COUNT(l.id) AS n_itens, SUM(l.qtd) AS total,
                       SUM(CASE WHEN l.falta_acao='depois' AND l.resolvido_em IS NULL THEN l.qtd_falta ELSE 0 END) AS falta_pend,
@@ -1843,9 +1851,11 @@ def register(app, get_db, cafe_insumos=None):
                WHERE e.status=?''' + filtro.replace('pdv', 'e.pdv') + '''
                GROUP BY e.id ORDER BY e.id ''' + ('DESC' if aba in ('concluida', 'cancelada') else ''),
             (aba,) + par).fetchall()]
-        pdvs = [r[0] for r in db.execute('SELECT DISTINCT pdv FROM oc_envios ORDER BY pdv').fetchall()]
+        pdvs = sorted({r[0] for r in db.execute('SELECT DISTINCT pdv FROM oc_envios').fetchall()}
+                      | {d for d, v in _por_pdv(db).items() if v['reservado']})
         db.close()
-        return render_template('oc_envios.html', envs=envs, aba=aba, pdv=pdv, pdvs=pdvs, cont=cont, ENV_STATUS=ENV_STATUS)
+        return render_template('oc_envios.html', envs=envs, aba=aba, pdv=pdv, pdvs=pdvs, cont=cont, ENV_STATUS=ENV_STATUS,
+                               reservas=reservas)
 
     @app.route('/separacoes/<int:eid>', methods=['GET', 'POST'])
     def oc_envio(eid):
