@@ -12,6 +12,8 @@
     {% if ped.status == 'aberto' %}
       <a href="{{ url_for('oc_conferir', pid=ped.id) }}" class="btn btn-primary"><i class="bi bi-clipboard-check me-1"></i>Conferir entrega</a>
       <a href="{{ url_for('oc_editar', pid=ped.id) }}" class="btn btn-outline-secondary"><i class="bi bi-pencil me-1"></i>Editar</a>
+    {% elif ped.status == 'ajustado' %}
+      <span class="badge bg-secondary fs-6 align-self-center" title="Fechado no ajuste geral de inventário da Central">Ajustado</span>
     {% elif ped.tipo != 'insumos' %}
       <a href="{{ url_for('oc_separacao', pid=ped.id) }}" class="btn btn-success"><i class="bi bi-boxes me-1"></i>{{ 'Ver separação' if ped.status == 'separado' else 'Separar por PDV' }}</a>
     {% endif %}

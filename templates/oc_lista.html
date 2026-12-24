@@ -127,6 +127,7 @@ document.getElementById('filtro-sem-sep').addEventListener('input', e => {
         {% elif p.status == 'recebido' and p.tipo != 'insumos' and p.iniciado %}<span class="badge bg-warning text-dark" title="Separação parcial">Separando {{ p.n_sep }}/{{ p.n_itens }} · pendente</span>{% if p.reservas %}<div class="small text-warning-emphasis mt-1"><i class="bi bi-bookmark-fill"></i> Reservado: {{ p.reservas|join(', ') }}</div>{% endif %}
         {% elif p.status == 'recebido' and p.tipo != 'insumos' %}<span class="badge bg-info text-dark">Recebido · a separar</span>
         {% elif p.status == 'recebido' %}<span class="badge bg-info text-dark">Recebido</span>
+        {% elif p.status == 'ajustado' %}<span class="badge bg-secondary" title="Fechado no ajuste geral de inventário da Central">Ajustado</span>
         {% elif na_central.get(p.id) %}<span class="badge bg-primary" title="Separação concluída; o saldo que ficou na Central pode ser enviado depois pelo quadro de cima">Separado · {{ na_central[p.id] }} na Central</span>
         {% else %}<span class="badge bg-success">Baixado 100%</span>{% endif %}
         {% if p.n_div %}<span class="badge bg-danger ms-1" title="Divergências a revisar"><i class="bi bi-exclamation-triangle"></i> {{ p.n_div }}</span>{% endif %}

@@ -16,7 +16,7 @@ DESTINOS = {
     'cafe': ['Portugues', 'Amaro', 'Izabel', 'Central'],  # PDVs com máquina de café
 }
 STATUS = {'aberto': 'Aguardando entrega', 'recebido': 'Recebido',
-          'separado': 'Baixado 100%'}
+          'separado': 'Baixado 100%', 'ajustado': 'Ajustado'}   # ajustado: fechado pelo ajuste geral de inventário
 TOL = 0.005  # diferença mínima para contar divergência
 
 
@@ -373,13 +373,13 @@ def _saldo_livre(db, todos=False):
     está planejado e ainda não foi separado (o reservado já saiu do estoque)."""
     dist = {}
     for d in db.execute("""SELECT d.* FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id JOIN oc_pedidos p ON p.id=i.pedido_id
-                           WHERE p.status!='aberto' AND p.tipo!='insumos' AND d.destino!='Central'""").fetchall():
+                           WHERE p.status NOT IN ('aberto','ajustado') AND p.tipo!='insumos' AND d.destino!='Central'""").fetchall():
         dist.setdefault(d['item_id'], []).append(d)
     prods, hoje = {}, datetime.now().date()
     for r in db.execute("""SELECT i.*, p.tipo, p.fornecedor, p.status, p.recebido_em, e.estoque_atual AS central
                            FROM oc_itens i JOIN oc_pedidos p ON p.id=i.pedido_id
                            LEFT JOIN estoque_revenda e ON e.id=i.ref_id AND p.tipo='revenda'
-                           WHERE p.status!='aberto' AND p.tipo!='insumos' AND i.qtd_recebida>?
+                           WHERE p.status NOT IN ('aberto','ajustado') AND p.tipo!='insumos' AND i.qtd_recebida>?
                            ORDER BY p.recebido_em, p.id""", (TOL,)).fetchall():
         ds, feito = dist.get(r['id'], []), bool(r['sep_em'] or r['status'] == 'separado')
         ini = feito or any(d['sep_em'] or d['qtd_reservada'] is not None for d in ds)
@@ -1132,6 +1132,10 @@ def register(app, get_db, cafe_insumos=None):
             db.close()
             flash('Informe quem está excluindo o pedido.', 'danger')
             return redirect(request.referrer or url_for('oc_lista'))
+        if ped['status'] == 'ajustado':
+            db.close()
+            flash('Este pedido foi fechado no ajuste de inventário e não pode ser excluído (desfaria a entrada no estoque recontado).', 'danger')
+            return redirect(request.referrer or url_for('oc_lista'))
         desfeito = False
         if ped['status'] != 'aberto':
             desfeito = True
@@ -1499,7 +1503,7 @@ def register(app, get_db, cafe_insumos=None):
         """Separa várias notas do mesmo tipo de uma vez, somando os produtos iguais."""
         ids = sorted({int(x) for x in request.args.get('ids', '').split(',') if x.strip().isdigit()})
         db = get_db(); init_tables(db)
-        notas = [(p, i) for p, i in (_carregar(db, x) for x in ids) if p and p['status'] in ('recebido', 'separado')]
+        notas = [(p, i) for p, i in (_carregar(db, x) for x in ids) if p and p['status'] in ('recebido', 'separado')]  # ajustado fica fora
         tipos = {p['tipo'] for p, _ in notas}
         erro = ('Escolha pelo menos duas notas recebidas.' if len(notas) < 2 else
                 'Só dá para juntar notas do mesmo tipo (revenda com revenda, café com café).' if len(tipos) > 1 or 'insumos' in tipos else None)
@@ -1592,6 +1596,10 @@ def register(app, get_db, cafe_insumos=None):
         if not ped or ped['tipo'] == 'insumos':
             db.close(); return redirect(url_for('oc_lista'))
         PDVS_SEP = _pdvs_sep(ped['tipo'])
+        if ped['status'] == 'ajustado':
+            db.close()
+            flash('Pedido fechado no ajuste de inventário: não há mais separação por ele.', 'info')
+            return redirect(url_for('oc_ver', pid=pid))
         if ped['status'] == 'aberto':
             db.close()
             flash('Confira a entrega antes de separar.', 'warning')
@@ -1700,6 +1708,8 @@ def register(app, get_db, cafe_insumos=None):
         ped, itens = _carregar(db, pid)
         if not ped or ped['tipo'] == 'insumos':
             db.close(); return redirect(url_for('oc_lista'))
+        if ped['status'] == 'ajustado':
+            db.close(); return redirect(url_for('oc_ver', pid=pid))
         PDVS_SEP = _pdvs_sep(ped['tipo'])
         # também entra produto com separação começada e PDV ainda reservado (ex.: Aeroporto sem ✔):
         # a sobra livre já pode ir para os PDVs; o PDV com reserva pendente fica bloqueado aqui
@@ -1781,7 +1791,8 @@ def register(app, get_db, cafe_insumos=None):
         return render_template('oc_separacao_saldo.html', ped=ped, itens=itens, pdvs=PDVS_SEP, TIPOS=TIPOS)
 
     # ── Separações: uma folha por PDV; o estoque confere e despacha ───────────────
-    ENV_STATUS = {'espera': 'Em espera', 'pendente': 'Pendente', 'concluida': 'Concluída', 'cancelada': 'Cancelada'}
+    ENV_STATUS = {'espera': 'Em espera', 'pendente': 'Pendente', 'concluida': 'Concluída', 'cancelada': 'Cancelada',
+                  'ajustada': 'Ajustada'}
 
     def _envio(db, eid):
         e = db.execute('SELECT * FROM oc_envios WHERE id=?', (eid,)).fetchone()
@@ -1890,6 +1901,39 @@ def register(app, get_db, cafe_insumos=None):
             db.close(); return volta
         db.close()
         return render_template('oc_envio.html', e=e, ls=ls, ENV_STATUS=ENV_STATUS)
+
+    @app.route('/compras-pedidos/ajuste-geral-revenda', methods=['POST'])
+    def oc_ajuste_geral_revenda():
+        """Ajuste geral de inventário da revenda (pedido do usuário em 23/12/2026): zera o estoque de revenda da
+        Central, fecha como Ajustado os pedidos de revenda recebidos/separados e as folhas em espera/pendentes.
+        Os pedidos aguardando entrega continuam como estão. Guarda o estoque de antes em oc_ajuste_geral."""
+        f = request.form
+        quem = (f.get('quem') or '').strip()
+        if not quem or f.get('confirmo') != 'ZERAR CENTRAL REVENDA':
+            return jsonify({'ok': False, 'erro': 'informe quem e a confirmação'}), 400
+        db = get_db(); init_tables(db)
+        db.execute("""CREATE TABLE IF NOT EXISTS oc_ajuste_geral (id INTEGER PRIMARY KEY AUTOINCREMENT, em TEXT, por TEXT,
+                      ref_id INTEGER, nome TEXT, estoque_antes REAL)""")
+        agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+        antes = db.execute("""SELECT id, nome, estoque_atual FROM estoque_revenda
+                              WHERE pdv='Central' AND COALESCE(estoque_atual,0)!=0""").fetchall()
+        for r in antes:
+            db.execute('INSERT INTO oc_ajuste_geral (em, por, ref_id, nome, estoque_antes) VALUES (?,?,?,?,?)',
+                       (agora, quem, r['id'], r['nome'], r['estoque_atual']))
+        db.execute("UPDATE estoque_revenda SET estoque_atual=0 WHERE pdv='Central' AND COALESCE(estoque_atual,0)!=0")
+        peds = db.execute("""SELECT id, status FROM oc_pedidos WHERE tipo='revenda' AND status IN ('recebido','separado')""").fetchall()
+        motivo = 'Ajuste geral de inventário: estoque de revenda da Central zerado para recontagem'
+        for p in peds:
+            db.execute("UPDATE oc_pedidos SET status='ajustado' WHERE id=?", (p['id'],))
+            db.execute('INSERT INTO oc_historico (pedido_id, evento, por, motivo, detalhe, em) VALUES (?,?,?,?,?,?)',
+                       (p['id'], 'ajustado', quem, motivo, f'status anterior: {p["status"]}', agora))
+        envs = db.execute("SELECT id FROM oc_envios WHERE status IN ('espera','pendente')").fetchall()
+        for e in envs:
+            db.execute("UPDATE oc_envios SET status='ajustada', conferido_por=?, conferido_em=?, obs=? WHERE id=?",
+                       (quem, agora, 'Fechada no ajuste geral de inventário (Central zerada e recontada)', e['id']))
+        db.commit(); db.close()
+        return jsonify({'ok': True, 'produtos_zerados': len(antes), 'unidades': sum(r['estoque_atual'] for r in antes),
+                        'pedidos_ajustados': [p['id'] for p in peds], 'folhas_ajustadas': [e['id'] for e in envs]})
 
     # ── Por PDV: o que está reservado / planejado / a caminho para cada PDV ──────────
     PDVS_TODOS = _pdvs_sep('revenda')
