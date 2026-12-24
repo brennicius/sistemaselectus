@@ -508,6 +508,8 @@ function montarMS(menu) {
     let marc = visiveis().filter(o => o.c.checked).map(o => o.k);
     if (soma.c.checked && soma.w.style.display !== 'none') marc = [...new Set([...SEL[alvo], ...marc])];
     SEL[alvo] = marc.length === itens.length ? new Set() : new Set(marc);   // tudo marcado = sem filtro
+    // a busca digitada no campo "Produto" somava com a escolha e escondia os produtos marcados: ao dar OK, ela é limpa
+    if (alvo === 'prod') document.getElementById('f_nome').value = '';
     fechar(); aplicarMS(alvo);
   });
   cancela.addEventListener('click', fechar);
