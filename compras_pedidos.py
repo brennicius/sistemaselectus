@@ -1660,6 +1660,18 @@ def register(app, get_db, cafe_insumos=None):
                     reservas.setdefault(d, []).append((it['nome'], q))
         n_saldo = sum(1 for it in itens if (it['sep_em'] or it['iniciado'] or ped['status'] == 'separado') and it['saldo'] > TOL)
         db2 = get_db()
+        # o que já foi montado mas o estoque ainda não conferiu/despachou (folha em espera ou falta pendente)
+        espera = {}
+        for r in db2.execute('''SELECT l.item_id, e.pdv, e.id,
+                                      CASE WHEN e.status='espera' THEN l.qtd
+                                           WHEN e.status='pendente' AND l.falta_acao='depois' AND l.resolvido_em IS NULL
+                                           THEN l.qtd_falta ELSE 0 END AS q
+                               FROM oc_envio_itens l JOIN oc_envios e ON e.id=l.envio_id WHERE l.pedido_id=?''', (pid,)).fetchall():
+            if r['q'] and r['q'] > TOL:
+                x = espera.setdefault((r['item_id'], r['pdv']), {'q': 0, 'folhas': []})
+                x['q'] += r['q']; x['folhas'].append(r['id'])
+        for it in itens:
+            it['espera'] = {d: espera.get((it['id'], d)) for d in PDVS_SEP}
         log = [dict(r) for r in db2.execute('''SELECT l.*, i.nome FROM oc_sep_log l JOIN oc_itens i ON i.id=l.item_id
                                                WHERE l.pedido_id=? AND l.rodada>1 ORDER BY l.em, i.nome''', (pid,)).fetchall()]
         db2.close()

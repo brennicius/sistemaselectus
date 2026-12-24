@@ -67,12 +67,16 @@
       <div class="card-header fw-bold"><i class="bi bi-shop me-1"></i>{{ d }}</div>
       <div class="card-body p-0">
         <table class="table table-sm mb-0 align-middle">
-          <thead><tr><th>Produto</th><th class="text-end">Planejado</th><th class="text-end">Enviado</th></tr></thead>
+          <thead><tr><th>Produto</th><th class="text-end">Planejado</th>
+            <th class="text-end" title="Montado e aguardando o estoque conferir e despachar (folha em Separações)">Reservado</th>
+            <th class="text-end" title="Conferido e despachado pelo estoque">Enviado</th></tr></thead>
           <tbody>
           {% for it in itens if (it.dist.get(d) or {}).get('qtd_separada') %}
+            {% set esp = it.espera[d] %}{% set res = esp.q if esp else 0 %}{% set sep = it.dist[d].qtd_separada %}
             <tr><td>{{ it.nome }} <span class="text-muted small">{{ it.unidade or '' }}</span></td>
                 <td class="text-end text-muted">{{ fmt(it.plan[d]) }}</td>
-                <td class="text-end fw-semibold {{ 'text-warning-emphasis' if (it.dist[d].qtd_separada - it.plan[d])|abs > 0.005 }}">{{ fmt(it.dist[d].qtd_separada) }}</td></tr>
+                <td class="text-end">{% if res %}<a href="{{ url_for('oc_envio', eid=esp.folhas[0]) }}" class="badge bg-warning text-dark text-decoration-none" title="Folha #{{ esp.folhas|join(', #') }}">{{ fmt(res) }}</a>{% else %}<span class="text-muted">—</span>{% endif %}</td>
+                <td class="text-end fw-semibold {{ 'text-warning-emphasis' if (sep - it.plan[d])|abs > 0.005 }}">{{ fmt(sep - res) if sep - res > 0.005 else '—' }}</td></tr>
           {% endfor %}
           </tbody>
         </table>
