@@ -333,6 +333,12 @@
     </form>
   </div>
 </div>
+<div id="barra-salvar" class="d-none position-fixed bottom-0 end-0 m-3 p-2 rounded shadow bg-white border border-warning d-flex align-items-center gap-2" style="z-index:1050">
+  <i class="bi bi-pencil-square text-warning"></i><span id="n-alt" class="small fw-semibold"></span>
+  <button type="button" id="bt-salvar-todas" class="btn btn-sm btn-success" onclick="salvarTodas()"><i class="bi bi-floppy me-1"></i>Salvar todas</button>
+  <button type="button" class="btn btn-sm btn-outline-secondary" onclick="descartarTodas()">Descartar</button>
+</div>
+<style>input.alterado{background:#fff3cd!important;border-color:#ffc107!important;font-weight:600}</style>
 {% endblock %}
 
 {% block scripts %}
@@ -400,6 +406,20 @@ function filtrar() {
   });
   const el = document.getElementById('contador');
   el.textContent = (fNome || fCat || fStatus || SEL.prod.size) ? `Exibindo ${vis} de ${total} itens` : '';
+  sessionStorage.setItem(CHAVE_FILTRO, JSON.stringify({nome: document.getElementById('f_nome').value, status: fStatus,
+                                                        cat: [...SEL.cat], prod: [...SEL.prod]}));
+}
+// o filtro continua o mesmo depois de salvar (a página recarrega)
+const CHAVE_FILTRO = 'estoque-filtro-{{ pdv }}';
+function restaurarFiltro() {
+  try {
+    const f = JSON.parse(sessionStorage.getItem(CHAVE_FILTRO) || 'null');
+    if (!f) return;
+    document.getElementById('f_nome').value = f.nome || '';
+    document.getElementById('f_status').value = f.status || '';
+    SEL.cat = new Set(f.cat || []); SEL.prod = new Set(f.prod || []);
+    rotuloMS('cat'); rotuloMS('prod');
+  } catch (e) {}
 }
 
 // ── Filtro com caixinhas (como no Excel): várias categorias / vários produtos de uma vez ──
@@ -507,6 +527,7 @@ document.querySelectorAll('.dropdown-menu.ms').forEach(m =>
   m.parentElement.addEventListener('show.bs.dropdown', () => montarMS(m)));
 
 document.addEventListener('DOMContentLoaded', () => {
+  restaurarFiltro();
   filtrar();          // esconde os inativos ao abrir
   restaurarTela();
 });
@@ -516,6 +537,54 @@ function limpar() {
   SEL.cat.clear(); SEL.prod.clear(); rotuloMS('cat'); rotuloMS('prod');
   document.getElementById('f_status').value = '';
   filtrar();
+}
+
+// ── Salvar várias alterações de uma vez ──────────────────────────────────────
+const CAMPOS_ALT = 'input[name="estoque_atual"], input[name="estoque_minimo"], input[name="preco"], input[name="fornecedor"]';
+function formsAlterados() {
+  const fs = new Set();
+  document.querySelectorAll(CAMPOS_ALT).forEach(i => { if (i.value !== i.defaultValue && i.form) fs.add(i.form); });
+  return fs;
+}
+function marcarAlteracoes() {
+  let n = 0;
+  document.querySelectorAll(CAMPOS_ALT).forEach(i => {
+    const mudou = i.value !== i.defaultValue;
+    i.classList.toggle('alterado', mudou); if (mudou) n++;
+  });
+  const barra = document.getElementById('barra-salvar');
+  barra.classList.toggle('d-none', n === 0);
+  document.getElementById('n-alt').textContent = n === 1 ? '1 alteração não salva' : `${n} alterações não salvas`;
+}
+let SALVANDO = false;
+async function salvarTodas(extra) {
+  if (SALVANDO) return;
+  const fs = formsAlterados(); if (extra) fs.add(extra);
+  if (!fs.size) return;
+  SALVANDO = true;
+  const bt = document.getElementById('bt-salvar-todas'); bt.disabled = true;
+  let ok = 0, erro = 0;
+  for (const f of fs) {
+    bt.textContent = `Salvando ${ok + erro + 1} de ${fs.size}…`;
+    try { const r = await fetch(location.href, {method: 'POST', body: new FormData(f)}); r.ok ? ok++ : erro++; }
+    catch (e) { erro++; }
+  }
+  sessionStorage.setItem(CHAVE_POSICAO, window.scrollY);
+  if (erro) alert(`${ok} salvo(s), ${erro} com erro. A tela vai recarregar; confira os que não salvaram.`);
+  location.reload();
+}
+document.addEventListener('input', e => { if (e.target.matches(CAMPOS_ALT)) marcarAlteracoes(); });
+// o disquete de uma linha também salva as outras alterações da tela, para nada se perder
+document.addEventListener('submit', e => {
+  const f = e.target, acao = f.querySelector('input[name="acao"]')?.value;
+  if (!['atualizar', 'atualizar_min', 'atualizar_preco'].includes(acao)) return;
+  e.preventDefault(); salvarTodas(f);
+}, true);
+window.addEventListener('beforeunload', e => {
+  if (!SALVANDO && formsAlterados().size) { e.preventDefault(); e.returnValue = ''; }
+});
+function descartarTodas() {
+  document.querySelectorAll(CAMPOS_ALT).forEach(i => i.value = i.defaultValue); marcarAlteracoes();
 }
 
 function renomear(btn) {
