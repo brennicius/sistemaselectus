@@ -37,18 +37,24 @@
   <div class="card-body py-2">
     <div class="row g-2 align-items-end">
       <div class="col-sm-5">
-        <label class="form-label small fw-semibold mb-1">Produto</label>
-        <input type="text" id="f_nome" class="form-control form-control-sm"
-               placeholder="Buscar produto…" oninput="filtrar()">
+        <label class="form-label small fw-semibold mb-1" for="f_nome">Produto</label>
+        <div class="input-group input-group-sm">
+          <input type="text" id="f_nome" class="form-control form-control-sm"
+                 placeholder="Buscar produto…" oninput="filtrar()">
+          <div class="dropdown">
+            <button class="btn btn-outline-secondary btn-sm dropdown-toggle rounded-start-0" type="button" id="b_prod"
+                    data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">Escolher</button>
+            <div class="dropdown-menu dropdown-menu-end p-2 ms" style="width:380px" data-alvo="prod"></div>
+          </div>
+        </div>
       </div>
       <div class="col-sm-4">
-        <label class="form-label small fw-semibold mb-1">Categoria</label>
-        <select id="f_cat" class="form-select form-select-sm" onchange="filtrar()">
-          <option value="">Todas</option>
-          {% for cat in cats %}
-          <option value="{{ cat }}">{{ cat }}</option>
-          {% endfor %}
-        </select>
+        <label class="form-label small fw-semibold mb-1" for="b_cat">Categoria</label>
+        <div class="dropdown">
+          <button class="form-select form-select-sm text-start" type="button" id="b_cat"
+                  data-bs-toggle="dropdown" data-bs-auto-close="outside" aria-expanded="false">Todas</button>
+          <div class="dropdown-menu p-2 ms w-100" data-alvo="cat"></div>
+        </div>
       </div>
       <div class="col-sm-2">
         <label class="form-label small fw-semibold mb-1">Status</label>
@@ -362,7 +368,7 @@ document.addEventListener('submit', () => sessionStorage.setItem(CHAVE_POSICAO, 
 
 function filtrar() {
   const fNome   = document.getElementById('f_nome').value.toLowerCase().trim();
-  const fCat    = document.getElementById('f_cat').value.toLowerCase();
+  const fCat    = SEL.cat.size > 0;
   const fStatus = document.getElementById('f_status').value;
 
   let total = 0, vis = 0;
@@ -376,7 +382,8 @@ function filtrar() {
       const ativo = tr.dataset.ativo !== '0';
       let ok = fStatus === 'inativo' ? !ativo : ativo;
       if (fNome   && !nome.includes(fNome)) ok = false;
-      if (fCat    && cat !== fCat) ok = false;
+      if (fCat    && !SEL.cat.has(cat)) ok = false;
+      if (SEL.prod.size && !SEL.prod.has(nome)) ok = false;
       if (fStatus === 'baixo' && !baixo) ok = false;
       if (fStatus === 'ok'    &&  baixo) ok = false;
       tr.style.display = ok ? '' : 'none';
@@ -385,15 +392,111 @@ function filtrar() {
     // mostra/oculta o bloco inteiro
     block.style.display = blockVis > 0 ? '' : 'none';
     // abre automaticamente se filtro ativo
-    if (fNome || fCat || fStatus) {
+    if (fNome || fCat || fStatus || SEL.prod.size) {
       const hdr = block.querySelector('.cat-header');
       const bdy = block.querySelector('.cat-body');
       if (blockVis > 0) { hdr.classList.add('open'); bdy.classList.add('open'); }
     }
   });
   const el = document.getElementById('contador');
-  el.textContent = (fNome || fCat || fStatus) ? `Exibindo ${vis} de ${total} itens` : '';
+  el.textContent = (fNome || fCat || fStatus || SEL.prod.size) ? `Exibindo ${vis} de ${total} itens` : '';
 }
+
+// ── Filtro com caixinhas (como no Excel): várias categorias / vários produtos de uma vez ──
+const SEL = {cat: new Set(), prod: new Set()};
+function opcoesMS(alvo) {
+  const vistos = new Map();
+  if (alvo === 'cat') {
+    document.querySelectorAll('.cat-block').forEach(b => {
+      const k = b.dataset.cat.toLowerCase();
+      if (!vistos.has(k)) vistos.set(k, b.dataset.cat);
+    });
+  } else {
+    document.querySelectorAll('.cat-block tbody tr').forEach(tr => {
+      const cat = tr.closest('.cat-block').dataset.cat.toLowerCase();
+      if (SEL.cat.size && !SEL.cat.has(cat)) return;   // só os produtos das categorias escolhidas
+      const k = tr.dataset.nome || '';
+      const td = tr.querySelector('td');
+      if (k && !vistos.has(k)) vistos.set(k, (td.firstChild?.textContent || k).trim());
+    });
+  }
+  return [...vistos.entries()].sort((a, b) => a[1].localeCompare(b[1], 'pt-BR'));
+}
+function rotuloMS(alvo) {
+  const n = SEL[alvo].size, b = document.getElementById(alvo === 'cat' ? 'b_cat' : 'b_prod');
+  if (alvo === 'cat') b.textContent = n === 0 ? 'Todas' : n === 1 ? opcoesMS('cat').find(o => SEL.cat.has(o[0]))?.[1] : `${n} categorias`;
+  else b.textContent = n === 0 ? 'Escolher' : `${n} produto${n > 1 ? 's' : ''}`;
+  b.classList.toggle('btn-primary', alvo === 'prod' && n > 0);
+  b.classList.toggle('btn-outline-secondary', !(alvo === 'prod' && n > 0));
+}
+function montarMS(menu) {
+  // igual ao filtro do Excel: abre com tudo marcado (ou com a seleção atual), "(Selecionar Tudo)" no topo,
+  // e só filtra a tela ao clicar em OK; Cancelar fecha sem mudar nada
+  const alvo = menu.dataset.alvo, botao = menu.parentElement.querySelector('[data-bs-toggle="dropdown"]');
+  const ops = opcoesMS(alvo);
+  menu.innerHTML = '';
+  const busca = document.createElement('input');
+  busca.type = 'search'; busca.className = 'form-control form-control-sm mb-2';
+  busca.placeholder = 'Pesquisar'; busca.setAttribute('aria-label', 'Pesquisar');
+  const lista = document.createElement('div');
+  lista.className = 'border rounded p-1 mb-2'; lista.style.cssText = 'max-height:320px;overflow:auto';
+  const mk = (id, txt) => {
+    const w = document.createElement('div'); w.className = 'form-check small mb-0';
+    const c = document.createElement('input'); c.type = 'checkbox'; c.className = 'form-check-input'; c.id = id;
+    const l = document.createElement('label'); l.className = 'form-check-label'; l.htmlFor = id; l.textContent = txt;
+    w.append(c, l); return {w, c, l};
+  };
+  const tudo = mk(`ms_${alvo}_tudo`, '(Selecionar Tudo)');
+  lista.append(tudo.w);
+  const itens = ops.map(([k, txt], i) => {
+    const o = mk(`ms_${alvo}_${i}`, txt);
+    o.c.checked = SEL[alvo].size === 0 || SEL[alvo].has(k);
+    lista.append(o.w);
+    return {...o, k, txt: txt.toLowerCase()};
+  });
+  const rodape = document.createElement('div'); rodape.className = 'd-flex justify-content-end gap-2';
+  const ok = document.createElement('button'); ok.type = 'button'; ok.className = 'btn btn-sm btn-primary px-3'; ok.textContent = 'OK';
+  const cancela = document.createElement('button'); cancela.type = 'button'; cancela.className = 'btn btn-sm btn-outline-secondary'; cancela.textContent = 'Cancelar';
+  rodape.append(ok, cancela);
+  const visiveis = () => itens.filter(o => o.w.style.display !== 'none');
+  const atualizar = () => {
+    const v = visiveis(), n = v.filter(o => o.c.checked).length;
+    tudo.c.checked = v.length > 0 && n === v.length;
+    tudo.c.indeterminate = n > 0 && n < v.length;
+    ok.disabled = n === 0;
+  };
+  busca.addEventListener('input', () => {
+    const t = busca.value.toLowerCase().trim();
+    // como no Excel: ao pesquisar, aparecem só os resultados, já marcados
+    itens.forEach(o => { const m = !t || o.txt.includes(t); o.w.style.display = m ? '' : 'none'; if (t) o.c.checked = m; });
+    if (!t) itens.forEach(o => o.c.checked = SEL[alvo].size === 0 || SEL[alvo].has(o.k));
+    tudo.l.textContent = t ? '(Selecionar todos os resultados da pesquisa)' : '(Selecionar Tudo)';
+    atualizar();
+  });
+  busca.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ok.disabled) { ev.preventDefault(); ok.click(); } });
+  tudo.c.addEventListener('change', () => { visiveis().forEach(o => o.c.checked = tudo.c.checked); atualizar(); });
+  itens.forEach(o => o.c.addEventListener('change', atualizar));
+  const fechar = () => bootstrap.Dropdown.getOrCreateInstance(botao).hide();
+  ok.addEventListener('click', () => {
+    const marc = visiveis().filter(o => o.c.checked).map(o => o.k);
+    SEL[alvo] = marc.length === itens.length ? new Set() : new Set(marc);   // tudo marcado = sem filtro
+    fechar(); aplicarMS(alvo);
+  });
+  cancela.addEventListener('click', fechar);
+  menu.append(busca, lista, rodape);
+  atualizar();
+  setTimeout(() => busca.focus(), 50);
+}
+function aplicarMS(alvo) {
+  if (alvo === 'cat') {   // produto escolhido de categoria que saiu do filtro deixa de valer
+    const ok = new Set(opcoesMS('prod').map(o => o[0]));
+    [...SEL.prod].forEach(k => { if (!ok.has(k)) SEL.prod.delete(k); });
+    rotuloMS('prod');
+  }
+  rotuloMS(alvo); filtrar();
+}
+document.querySelectorAll('.dropdown-menu.ms').forEach(m =>
+  m.parentElement.addEventListener('show.bs.dropdown', () => montarMS(m)));
 
 document.addEventListener('DOMContentLoaded', () => {
   filtrar();          // esconde os inativos ao abrir
@@ -402,7 +505,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function limpar() {
   document.getElementById('f_nome').value = '';
-  document.getElementById('f_cat').value  = '';
+  SEL.cat.clear(); SEL.prod.clear(); rotuloMS('cat'); rotuloMS('prod');
   document.getElementById('f_status').value = '';
   filtrar();
 }
