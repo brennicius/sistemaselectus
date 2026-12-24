@@ -415,6 +415,8 @@ function opcoesMS(alvo) {
     document.querySelectorAll('.cat-block tbody tr').forEach(tr => {
       const cat = tr.closest('.cat-block').dataset.cat.toLowerCase();
       if (SEL.cat.size && !SEL.cat.has(cat)) return;   // só os produtos das categorias escolhidas
+      const inat = document.getElementById('f_status').value === 'inativo';
+      if ((tr.dataset.ativo === '0') !== inat) return;  // inativos só aparecem na lista com o status "Inativos"
       const k = tr.dataset.nome || '';
       const td = tr.querySelector('td');
       if (k && !vistos.has(k)) vistos.set(k, (td.firstChild?.textContent || k).trim());
@@ -447,7 +449,10 @@ function montarMS(menu) {
     w.append(c, l); return {w, c, l};
   };
   const tudo = mk(`ms_${alvo}_tudo`, '(Selecionar Tudo)');
-  lista.append(tudo.w);
+  // como no Excel: só aparece durante a pesquisa; marcado, o OK soma os resultados ao filtro que já existe
+  const soma = mk(`ms_${alvo}_soma`, 'Adicionar seleção atual ao filtro');
+  soma.w.style.display = 'none';
+  lista.append(tudo.w, soma.w);
   const itens = ops.map(([k, txt], i) => {
     const o = mk(`ms_${alvo}_${i}`, txt);
     o.c.checked = SEL[alvo].size === 0 || SEL[alvo].has(k);
@@ -471,6 +476,8 @@ function montarMS(menu) {
     itens.forEach(o => { const m = !t || o.txt.includes(t); o.w.style.display = m ? '' : 'none'; if (t) o.c.checked = m; });
     if (!t) itens.forEach(o => o.c.checked = SEL[alvo].size === 0 || SEL[alvo].has(o.k));
     tudo.l.textContent = t ? '(Selecionar todos os resultados da pesquisa)' : '(Selecionar Tudo)';
+    soma.w.style.display = t && SEL[alvo].size ? '' : 'none';   // sem filtro anterior, somar não muda nada
+    if (!t) soma.c.checked = false;
     atualizar();
   });
   busca.addEventListener('keydown', ev => { if (ev.key === 'Enter' && !ok.disabled) { ev.preventDefault(); ok.click(); } });
@@ -478,7 +485,8 @@ function montarMS(menu) {
   itens.forEach(o => o.c.addEventListener('change', atualizar));
   const fechar = () => bootstrap.Dropdown.getOrCreateInstance(botao).hide();
   ok.addEventListener('click', () => {
-    const marc = visiveis().filter(o => o.c.checked).map(o => o.k);
+    let marc = visiveis().filter(o => o.c.checked).map(o => o.k);
+    if (soma.c.checked && soma.w.style.display !== 'none') marc = [...new Set([...SEL[alvo], ...marc])];
     SEL[alvo] = marc.length === itens.length ? new Set() : new Set(marc);   // tudo marcado = sem filtro
     fechar(); aplicarMS(alvo);
   });
