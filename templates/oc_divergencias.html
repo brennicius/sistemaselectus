@@ -11,12 +11,32 @@
 </div>
 
 
+
+<div class="card shadow-sm mb-3 {{ 'border-warning' if not aprov.tem_senha }}">
+  <div class="card-body py-2">
+    {% if not aprov.tem_senha %}
+    <div class="fw-semibold mb-2"><i class="bi bi-shield-lock me-1"></i>Crie a senha de aprovação: a partir dela, só quem souber a senha aprova divergências.</div>
+    {% else %}
+    <details><summary class="small text-muted"><i class="bi bi-shield-lock me-1"></i>Aprovador: <b>{{ aprov.nome }}</b> · alterar senha</summary>
+    {% endif %}
+    <form method="post" action="{{ url_for('oc_div_senha') }}" class="d-flex gap-2 align-items-end flex-wrap mt-1" autocomplete="off">
+      {% if aprov.tem_senha %}<div><label class="form-label small mb-0" for="atual">Senha atual</label><input type="password" id="atual" name="atual" class="form-control form-control-sm" required autocomplete="off"></div>{% endif %}
+      <div><label class="form-label small mb-0" for="nome">Quem aprova</label><input type="text" id="nome" name="nome" class="form-control form-control-sm" value="{{ aprov.nome }}" required></div>
+      <div><label class="form-label small mb-0" for="nova">Senha nova</label><input type="password" id="nova" name="nova" class="form-control form-control-sm" minlength="4" required autocomplete="new-password"></div>
+      <div><label class="form-label small mb-0" for="confirma">Repita a senha</label><input type="password" id="confirma" name="confirma" class="form-control form-control-sm" minlength="4" required autocomplete="new-password"></div>
+      <button class="btn btn-sm btn-primary">{{ 'Alterar senha' if aprov.tem_senha else 'Criar senha' }}</button>
+    </form>
+    {% if aprov.tem_senha %}</details>{% endif %}
+  </div>
+</div>
 {% if not itens %}
 <div class="alert alert-success"><i class="bi bi-check-circle me-1"></i>Nenhuma divergência pendente.</div>
 {% else %}
+<form method="post" action="{{ url_for('oc_div_aprovar') }}" id="faprov" onsubmit="return aprovar(event)">
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
 <table class="table table-sm align-middle mb-0">
   <thead class="table-dark"><tr>
+    <th class="text-center">{% if not ver_todas or itens|rejectattr('revisado')|list %}<input type="checkbox" class="form-check-input" id="todas" aria-label="Marcar todas" onchange="document.querySelectorAll('.marc').forEach(c => c.checked = this.checked)">{% endif %}</th>
     <th>Pedido</th><th>Produto</th>
     <th class="text-end">Pedido</th><th class="text-end">Chegou</th>
     <th class="text-end">Preço pedido</th><th class="text-end">Preço NF</th>
@@ -25,6 +45,7 @@
   <tbody>
   {% for it in itens %}
     <tr class="{{ 'text-muted' if it.revisado }}">
+      <td class="text-center">{% if not it.revisado %}<input type="checkbox" class="form-check-input marc" name="item" value="{{ it.id }}" aria-label="Marcar {{ it.nome }}">{% endif %}</td>
       <td><a href="{{ url_for('oc_ver', pid=it.pedido_id) }}">#{{ it.pedido_id }}</a><div class="small">{{ it.fornecedor }}</div></td>
       <td class="fw-semibold">{{ it.nome }}{% if it.obs_conf %}<div class="small text-muted fw-normal">“{{ it.obs_conf }}”</div>{% endif %}</td>
       <td class="text-end">{{ ('%g'|format(it.qtd_pedida)).replace('.', ',') }} {{ it.unidade or '' }}</td>
@@ -35,19 +56,39 @@
       <td class="text-end {{ 'text-danger' if it.impacto > 0.005 else ('text-success' if it.impacto < -0.005) }}">{{ '+' if it.impacto > 0 }}{{ it.impacto|brl }}</td>
       <td class="small">{{ it.recebido_por }}<br>{{ it.recebido_em[8:10] }}/{{ it.recebido_em[5:7] }}{% if it.nf_numero %} · NF {{ it.nf_numero }}{% endif %}</td>
       <td class="text-end">
-        {% if it.revisado %}<span class="badge bg-success">Revisado {{ it.revisado_em[8:10] }}/{{ it.revisado_em[5:7] }}</span>
+        {% if it.revisado %}<span class="badge bg-success">Aprovado {{ it.revisado_em[8:10] }}/{{ it.revisado_em[5:7] }}{% if it.revisado_por %} · {{ it.revisado_por }}{% endif %}</span>
         {% if it.obs_revisao %}<div class="small">{{ it.obs_revisao }}</div>{% endif %}
         {% else %}
-        <form method="post" action="{{ url_for('oc_revisar', iid=it.id) }}" class="d-flex gap-1">
-          <input name="obs" class="form-control form-control-sm" placeholder="Comentário (opcional)" style="min-width:150px" aria-label="Comentário">
-          <button class="btn btn-sm btn-success text-nowrap"><i class="bi bi-check-lg"></i> Revisado</button>
-        </form>
+        <div class="d-flex gap-1">
+          <input name="obs_{{ it.id }}" class="form-control form-control-sm" placeholder="Comentário (opcional)" style="min-width:150px" aria-label="Comentário">
+          <button class="btn btn-sm btn-success text-nowrap" name="so" value="{{ it.id }}"><i class="bi bi-lock me-1"></i>Aprovar</button>
+        </div>
         {% endif %}
       </td>
     </tr>
   {% endfor %}
   </tbody>
 </table>
-</div></div></div>
+</div></div>
+{% if itens|rejectattr('revisado')|list %}
+<div class="card-footer d-flex gap-2 align-items-end flex-wrap">
+  <div><label class="form-label small fw-semibold mb-0" for="senha"><i class="bi bi-lock me-1"></i>Senha de aprovação{% if aprov.nome %} ({{ aprov.nome }}){% endif %}</label>
+    <input type="password" id="senha" name="senha" class="form-control" autocomplete="off" {{ 'disabled' if not aprov.tem_senha }}></div>
+  <button class="btn btn-success" {{ 'disabled' if not aprov.tem_senha }}><i class="bi bi-check2-all me-1"></i>Aprovar as marcadas</button>
+  <span class="small text-muted">Só quem tem a senha aprova. Fica registrado quem aprovou e quando.</span>
+</div>
 {% endif %}
+</div>
+</form>
+{% endif %}
+<script>
+function aprovar(ev) {
+  const so = ev.submitter && ev.submitter.name === 'so';
+  const n = so ? 1 : document.querySelectorAll('.marc:checked').length;
+  if (!n) { alert('Marque as divergências que quer aprovar.'); return false; }
+  const s = document.getElementById('senha');
+  if (!s.value) { alert('Digite a senha de aprovação.'); s.focus(); return false; }
+  return confirm(`Aprovar ${n} divergência(s)?`);
+}
+</script>
 {% endblock %}

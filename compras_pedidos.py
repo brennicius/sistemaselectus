@@ -308,9 +308,11 @@ def init_tables(db):
         db.execute('ALTER TABLE oc_itens ADD COLUMN destino_entrada TEXT')
     # separação por produto (parcial): quando/quem separou, avaria e consumo interno baixados da Central
     for c, t in (('sep_em', 'TEXT'), ('sep_por', 'TEXT'), ('qtd_avaria', 'REAL'), ('qtd_consumo', 'REAL'),
-                 ('obs_baixa', 'TEXT'), ('preco_bruto', 'REAL'), ('qtd_ajuste', 'REAL')):   # preco_bruto = impresso na nota; preco_nf = já com o desconto
+                 ('obs_baixa', 'TEXT'), ('preco_bruto', 'REAL'), ('qtd_ajuste', 'REAL'), ('revisado_por', 'TEXT')):   # preco_bruto = impresso na nota; preco_nf = já com o desconto
         if c not in cols:
             db.execute(f'ALTER TABLE oc_itens ADD COLUMN {c} {t}')
+    # configurações do módulo (ex.: senha de quem aprova divergência de compra, guardada só como hash)
+    db.execute('CREATE TABLE IF NOT EXISTS oc_config (chave TEXT PRIMARY KEY, valor TEXT)')
     # outro fornecedor do produto: preço combinado/cotado com ele e quando foi informado
     cols = [r[1] for r in db.execute('PRAGMA table_info(oc_forn_extra)').fetchall()]
     for c, t in (('preco', 'REAL'), ('em', 'TEXT')):
@@ -2276,16 +2278,67 @@ def register(app, get_db, cafe_insumos=None):
             d['impacto'] = ((r['qtd_recebida'] or 0) * (r['preco_nf'] if r['preco_nf'] is not None else (r['preco_unit'] or 0))
                             - (r['qtd_pedida'] or 0) * (r['preco_unit'] or 0))
             lista.append(d)
+        aprov = _aprovador(db)
         db.close()
-        return render_template('oc_divergencias.html', itens=lista, ver_todas=ver_todas, TIPOS=TIPOS)
+        return render_template('oc_divergencias.html', itens=lista, ver_todas=ver_todas, TIPOS=TIPOS, aprov=aprov)
+
+    # ── Aprovação de divergência: só quem tem a senha (pedido do Antonio em 24/12/2026) ──────────
+    # A senha nunca é gravada: só o hash (werkzeug), na tabela oc_config.
+    def _aprovador(db):
+        r = dict(db.execute("SELECT chave, valor FROM oc_config WHERE chave IN ('div_senha','div_nome')").fetchall())
+        return {'tem_senha': bool(r.get('div_senha')), 'nome': r.get('div_nome') or ''}
+
+    def _senha_ok(db, senha):
+        from werkzeug.security import check_password_hash
+        r = db.execute("SELECT valor FROM oc_config WHERE chave='div_senha'").fetchone()
+        return bool(r and senha and check_password_hash(r[0], senha))
+
+    @app.route('/compras-pedidos/divergencias/senha', methods=['POST'])
+    def oc_div_senha():
+        from werkzeug.security import generate_password_hash
+        f = request.form
+        db = get_db(); init_tables(db)
+        aprov = _aprovador(db)
+        nome, nova, conf = (f.get('nome') or '').strip(), f.get('nova') or '', f.get('confirma') or ''
+        if aprov['tem_senha'] and not _senha_ok(db, f.get('atual')):
+            db.close(); flash('Senha atual incorreta. Nada foi alterado.', 'danger')
+            return redirect(url_for('oc_divergencias'))
+        if not nome or len(nova) < 4 or nova != conf:
+            db.close(); flash('Informe o nome de quem aprova e a senha nova duas vezes, iguais (mínimo 4 caracteres).', 'danger')
+            return redirect(url_for('oc_divergencias'))
+        db.execute("INSERT OR REPLACE INTO oc_config (chave, valor) VALUES ('div_senha', ?)", (generate_password_hash(nova),))
+        db.execute("INSERT OR REPLACE INTO oc_config (chave, valor) VALUES ('div_nome', ?)", (nome,))
+        db.commit(); db.close()
+        flash(f'Senha de aprovação {"alterada" if aprov["tem_senha"] else "criada"}. Só quem souber a senha aprova divergências (aprovador: {nome}).', 'success')
+        return redirect(url_for('oc_divergencias'))
+
+    @app.route('/compras-pedidos/divergencias/aprovar', methods=['POST'])
+    def oc_div_aprovar():
+        f = request.form
+        db = get_db(); init_tables(db)
+        aprov = _aprovador(db)
+        ids = [int(x) for x in f.getlist('item') if x.isdigit()]
+        if f.get('so'):
+            ids = [int(f['so'])]
+        if not aprov['tem_senha']:
+            db.close(); flash('Crie primeiro a senha de aprovação.', 'warning')
+            return redirect(url_for('oc_divergencias'))
+        if not ids:
+            db.close(); flash('Marque as divergências que quer aprovar.', 'warning')
+            return redirect(url_for('oc_divergencias'))
+        if not _senha_ok(db, f.get('senha')):
+            db.close(); flash('Senha incorreta. Nenhuma divergência foi aprovada.', 'danger')
+            return redirect(url_for('oc_divergencias'))
+        agora = datetime.now().strftime('%Y-%m-%d %H:%M')
+        for iid in ids:
+            db.execute('UPDATE oc_itens SET revisado=1, revisado_em=?, revisado_por=?, obs_revisao=? WHERE id=? AND COALESCE(revisado,0)=0',
+                       (agora, aprov['nome'], (f.get(f'obs_{iid}') or '').strip() or None, iid))
+        db.commit(); db.close()
+        flash(f'{len(ids)} divergência(s) aprovada(s) por {aprov["nome"]}.', 'success')
+        return redirect(url_for('oc_divergencias'))
 
     @app.route('/compras-pedidos/item/<int:iid>/revisar', methods=['POST'])
     def oc_revisar(iid):
-        db = get_db()
-        db.execute('UPDATE oc_itens SET revisado=1, revisado_em=?, obs_revisao=? WHERE id=?',
-                   (datetime.now().strftime('%Y-%m-%d %H:%M'), request.form.get('obs', '').strip() or None, iid))
-        db.commit(); db.close()
-        if request.headers.get('X-Requested-With') == 'fetch':
-            return jsonify(ok=True)
-        flash('Divergência marcada como revisada.', 'success')
-        return redirect(request.referrer or url_for('oc_divergencias'))
+        # sem senha não aprova mais: o caminho é /compras-pedidos/divergencias/aprovar
+        flash('Para aprovar a divergência, use a senha de aprovação na tela de Divergências.', 'warning')
+        return redirect(url_for('oc_divergencias'))
