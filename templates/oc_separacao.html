@@ -105,7 +105,7 @@
 </table></div></div>
 {% endif %}
 {% if ped.status != 'separado' %}
-<form method="post" onsubmit="return confirmarSep()">
+<form method="post" onsubmit="return confirmarSep(event)">
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive" style="max-height:calc(100vh - 130px);overflow:auto">
 <table class="table table-sm align-middle mb-0" id="sep">
   <thead class="table-dark" style="position:sticky;top:0;z-index:5"><tr>
@@ -157,7 +157,8 @@
     <label class="form-label fw-semibold" for="separado_por">Quem separou</label>
     <input type="text" id="separado_por" name="separado_por" class="form-control" required>
   </div>
-  <button class="btn btn-success"><i class="bi bi-truck me-1"></i>Confirmar separação</button>
+  <button class="btn btn-success" name="acao" value="separar"><i class="bi bi-truck me-1"></i>Confirmar separação</button>
+  <button class="btn btn-outline-primary" name="acao" value="reservar" title="Guarda as quantidades digitadas para cada PDV, sem montar folha agora"><i class="bi bi-bookmark me-1"></i>Só reservar</button>
   <a href="{{ url_for('oc_lista') if conjunta else url_for('oc_ver', pid=ped.id) }}" class="btn btn-outline-secondary">Voltar</a>
   <span class="text-muted small ms-2">PDV sem ✔ num produto já começado fica reservado. Produto sem nenhum ✔ continua pendente.</span>
 </div></div>
@@ -189,8 +190,20 @@ function calc() {
     tr.querySelector('.obsb').classList.toggle('d-none', !temBaixa);
   });
 }
-function confirmarSep() {
+function confirmarSep(ev) {
   const linhas = [...document.querySelectorAll('#sep tbody tr:not(.feito)')];
+  if (ev && ev.submitter && ev.submitter.value === 'reservar') {
+    // só reservar: tudo o que foi digitado por PDV fica guardado para ele, sem ✔ e sem folha
+    const res = {};
+    linhas.forEach(tr => tr.querySelectorAll('.pdv').forEach(c => {
+      const i = c.querySelector('.q'); if (!i || num(i.value) <= 0) return;
+      const d = i.name.split('_').slice(2).join('_');
+      (res[d] = res[d] || []).push(`${tr.querySelector('.nome').textContent} ${i.value}`); }));
+    const txt = Object.entries(res).map(([d, l]) => `• ${d}: ${l.join(', ')}`).join('\n');
+    if (!txt) { alert('Digite a quantidade de cada PDV que quer reservar.'); return false; }
+    return confirm('Reservar, sem montar a separação agora?\n\n' + txt +
+                   '\n\nSai do saldo livre da Central. Depois é só montar pela tela Por PDV ou marcando o ✔ aqui.');
+  }
   const mudou = tr => [...tr.querySelectorAll('.pdv .okp')].some(k => { const i = k.closest('.pdv').querySelector('.q'); return Math.abs(num(i.value) - parseFloat(i.dataset.ini || 0)) > 0.005; })
     || [...tr.querySelectorAll('.bx-in')].some(i => Math.abs(num(i.value) - num(i.defaultValue)) > 0.005);
   const vao = linhas.filter(tr => tr.querySelector('.ok').checked || tr.querySelector('.okp:checked') || (tr.dataset.ini === '1' && mudou(tr)));

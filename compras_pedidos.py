@@ -1621,10 +1621,24 @@ def register(app, get_db, cafe_insumos=None):
                 return redirect(url_for('oc_separacao', pid=pid))
             agora = datetime.now().strftime('%Y-%m-%d %H:%M')
             feitos, reservados = [], []
+            so_reservar = f.get('acao') == 'reservar'
             for it in itens:
                 iid = it['id']
                 if it['sep_em']:
                     continue  # produto já separado por inteiro
+                if so_reservar:
+                    # "Só reservar": o digitado por PDV fica guardado para ele (sem ✔, sem folha); o resto não muda
+                    qs = {d: max(_f(f.get(f'sep_{iid}_{d}')) or 0, 0) for d in PDVS_SEP
+                          if not (it['dist'].get(d) or {}).get('sep_em')}
+                    atual = {d: ((it['dist'].get(d) or {}).get('qtd_reservada') or 0) for d in qs}
+                    if not any(q > TOL for q in qs.values()) and not any(v > TOL for v in atual.values()):
+                        continue
+                    if all(abs(q - atual[d]) <= TOL for d, q in qs.items()):
+                        continue
+                    reservados += _separar_item(db, ped, it, qs, [], it['qtd_avaria'] or 0, it['qtd_consumo'] or 0,
+                                                None, quem, agora)
+                    feitos.append(it['nome'])
+                    continue
                 tudo = bool(f.get(f'ok_{iid}'))
                 qs = {d: max(_f(f.get(f'sep_{iid}_{d}')) or 0, 0) for d in PDVS_SEP
                       if not (it['dist'].get(d) or {}).get('sep_em')}
@@ -1641,7 +1655,13 @@ def register(app, get_db, cafe_insumos=None):
                 feitos.append(it['nome'])
             if not feitos:
                 db.close()
-                flash('Marque o ✔ dos PDVs (ou do produto inteiro) que já foram separados.', 'warning')
+                flash('Digite a quantidade de cada PDV que quer reservar.' if so_reservar
+                      else 'Marque o ✔ dos PDVs (ou do produto inteiro) que já foram separados.', 'warning')
+                return redirect(url_for('oc_separacao', pid=pid))
+            if so_reservar:
+                db.commit(); db.close()
+                flash(f'Reservado ({len(feitos)} produto(s)): ' + '; '.join(reservados) + '. Para montar a separação depois, '
+                      'use a tela Por PDV ou marque o ✔ aqui.', 'success')
                 return redirect(url_for('oc_separacao', pid=pid))
             pend = db.execute('SELECT COUNT(*) FROM oc_itens WHERE pedido_id=? AND sep_em IS NULL', (pid,)).fetchone()[0]
             if pend == 0:
