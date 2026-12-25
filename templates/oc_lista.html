@@ -90,6 +90,7 @@ document.getElementById('filtro-sem-sep').addEventListener('input', e => {
     <label for="ate" class="small text-muted">até</label>
     <input type="date" id="ate" name="ate" value="{{ ate }}" class="form-control form-control-sm" onchange="this.form.submit()">
   </div>
+  {% if ordem %}<input type="hidden" name="ordem" value="{{ ordem }}"><input type="hidden" name="dir" value="{{ direc }}">{% endif %}
   {% if tipo or status or fornecedor or de or ate %}<a href="{{ url_for('oc_lista') }}" class="btn btn-sm btn-link">Limpar filtros</a>{% endif %}
 </form>
 
@@ -103,11 +104,29 @@ document.getElementById('filtro-sem-sep').addEventListener('input', e => {
 </div>
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
 <table class="table table-hover mb-0 align-middle">
+  {% macro th_ord(col, rotulo, cls='', primeiro='desc') -%}
+    {%- set ativo = (ordem == col) -%}
+    {%- set prox = ('asc' if direc == 'desc' else 'desc') if ativo else primeiro -%}
+    <th class="{{ cls }}" {% if ativo %}aria-sort="{{ 'ascending' if direc == 'asc' else 'descending' }}"{% endif %}>
+      <a href="{{ url_for('oc_lista', tipo=tipo or None, status=status or None, fornecedor=fornecedor or None, de=de or None, ate=ate or None, ordem=col, dir=prox) }}"
+         class="th-ord {{ 'ativo' if ativo }}" title="Ordenar por {{ rotulo|lower }}">{{ rotulo }}
+        {%- if ativo %} <i class="bi bi-caret-{{ 'up' if direc == 'asc' else 'down' }}-fill"></i>{% else %} <i class="bi bi-arrow-down-up op"></i>{% endif %}</a>
+    </th>
+  {%- endmacro %}
   <thead class="table-dark"><tr>
-    <th title="Marque para separar várias notas juntas"><i class="bi bi-files"></i></th><th>#</th><th>Tipo</th><th>Fornecedor</th><th class="text-center">Data do pedido</th><th class="text-center">Itens</th>
-    <th class="text-end">Total do pedido</th><th class="text-center">Chegada prevista</th>
-    <th class="text-center">Status</th><th></th>
+    <th title="Marque para separar várias notas juntas"><i class="bi bi-files"></i></th>
+    {{ th_ord('id', '#') }}{{ th_ord('tipo', 'Tipo', '', 'asc') }}{{ th_ord('fornecedor', 'Fornecedor', '', 'asc') }}
+    {{ th_ord('data', 'Data do pedido', 'text-center') }}{{ th_ord('itens', 'Itens', 'text-center') }}
+    {{ th_ord('total', 'Total do pedido', 'text-end') }}{{ th_ord('chegada', 'Chegada prevista', 'text-center') }}
+    {{ th_ord('status', 'Status', 'text-center', 'asc') }}<th class="text-end">{% if ordem %}<a href="{{ url_for('oc_lista', tipo=tipo or None, status=status or None, fornecedor=fornecedor or None, de=de or None, ate=ate or None) }}" class="th-ord small fw-normal" title="Voltar à ordem padrão: status e pedido mais recente">Ordem padrão</a>{% endif %}</th>
   </tr></thead>
+  <style>
+    .th-ord{color:inherit;text-decoration:none;white-space:nowrap}
+    .th-ord:hover,.th-ord:focus-visible{text-decoration:underline;color:#fff}
+    .th-ord .op{opacity:.35;font-size:.75em}
+    .th-ord:hover .op{opacity:.8}
+    .th-ord.ativo{color:#ffd54f}
+  </style>
   <tbody>
   {% for p in pedidos %}
     <tr>

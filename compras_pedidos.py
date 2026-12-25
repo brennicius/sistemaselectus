@@ -949,8 +949,27 @@ def register(app, get_db, cafe_insumos=None):
             sql += ' AND p.data_pedido>=?'; args.append(de)
         if ate:
             sql += ' AND p.data_pedido<=?'; args.append(ate)
-        sql += " ORDER BY CASE p.status WHEN 'aberto' THEN 0 WHEN 'recebido' THEN 1 ELSE 2 END, p.data_prevista, p.id DESC"
+        sql += " ORDER BY CASE p.status WHEN 'aberto' THEN 0 WHEN 'recebido' THEN 1 ELSE 2 END, p.data_pedido DESC, p.id DESC"
         peds = [dict(r) for r in db.execute(sql, args).fetchall()]
+        ordem = request.args.get('ordem', '')
+        direc = 'asc' if request.args.get('dir') == 'asc' else 'desc'
+        _col = {'id': 'id', 'tipo': 'tipo', 'fornecedor': 'fornecedor', 'data': 'data_pedido',
+                'itens': 'n_itens', 'total': 'total', 'chegada': 'data_prevista', 'status': 'status'}
+        if ordem in _col:
+            c = _col[ordem]
+            def _k(p):
+                v = p.get(c)
+                if c == 'status':
+                    return list(STATUS).index(v) if v in STATUS else 99
+                if isinstance(v, str):
+                    v = v.lower()
+                return v
+            com = [p for p in peds if _k(p) not in (None, '')]
+            sem = [p for p in peds if _k(p) in (None, '')]
+            com.sort(key=lambda p: (_k(p), p['id']), reverse=(direc == 'desc'))
+            peds = com + sem   # vazios sempre no fim
+        else:
+            ordem = ''
         for p in peds:
             its = db.execute('SELECT * FROM oc_itens WHERE pedido_id=?', (p['id'],)).fetchall()
             p['n_div'] = sum(1 for it in its if _divergente(it) and not it['revisado'])
@@ -969,7 +988,7 @@ def register(app, get_db, cafe_insumos=None):
         return render_template('oc_lista.html', pedidos=peds, TIPOS=TIPOS, STATUS=STATUS,
                                tipo=tipo, status=status, ndiv=ndiv, sem_sep=sem_sep, fornecedores=fornecedores,
                                na_central=na_central, por_pdv=por_pdv,
-                               fornecedor=forn, de=de, ate=ate,
+                               fornecedor=forn, de=de, ate=ate, ordem=ordem, direc=direc,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
 
     @app.route('/estoque-revenda/<int:rid>/fornecedores', methods=['GET', 'POST'])
