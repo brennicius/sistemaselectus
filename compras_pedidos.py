@@ -146,12 +146,15 @@ def _dividir(total, partes):
     return got
 
 
-def _precos_com_desconto(linhas, desconto):
-    """linhas = [(qtd recebida, preço do pedido, preço impresso na nota)]. Devolve o preço final de cada uma.
-    Se nota - desconto = pedido, vale o preço do pedido. Senão, o desconto abate primeiro o que veio
-    mais caro que o pedido e o que sobrar é repartido por valor entre os produtos."""
+def _precos_finais(linhas, desconto, acrescimo=0):
+    """linhas = [(qtd recebida, preço do pedido, preço impresso na nota)]. Devolve o custo final de cada uma,
+    com o desconto e os acréscimos (IPI, frete, outras despesas) da nota.
+    Se nota - desconto + acréscimos = pedido, vale o preço do pedido. Senão, o desconto abate primeiro o que
+    veio mais caro que o pedido, o acréscimo completa primeiro o que veio mais barato, e o que sobrar de
+    cada um é repartido por valor entre os produtos."""
     final = [b for _, _, b in linhas]
-    if not desconto or desconto <= 0:
+    desconto, acrescimo = max(desconto or 0, 0), max(acrescimo or 0, 0)
+    if not desconto and not acrescimo:
         return final
     val = [i for i, (q, _, b) in enumerate(linhas) if q > 0 and b]
     bruto = sum(linhas[i][0] * linhas[i][2] for i in val)
@@ -159,20 +162,36 @@ def _precos_com_desconto(linhas, desconto):
         return final
     if all(linhas[i][1] for i in val):
         for ref in (lambda u: u, lambda u: round(u, 2)):    # a tela mostra o preço do pedido com 2 casas
-            if abs(bruto - desconto - sum(linhas[i][0] * ref(linhas[i][1]) for i in val)) <= 0.05:
+            if abs(bruto - desconto + acrescimo - sum(linhas[i][0] * ref(linhas[i][1]) for i in val)) <= 0.05:
                 return [linhas[i][1] if i in val else b for i, b in enumerate(final)]
     tot = [linhas[i][0] * linhas[i][2] for i in val]
-    exc = [max(linhas[i][0] * (linhas[i][2] - linhas[i][1]), 0)
-           if linhas[i][1] and linhas[i][2] - linhas[i][1] > TOL else 0 for i in val]
-    usa = min(desconto, sum(exc))
-    if usa > 0:
-        tot = [t - e * usa / sum(exc) for t, e in zip(tot, exc)]
-    resto = desconto - usa
-    if resto > 0 and sum(tot) > 0:
-        tot = [t - t * resto / sum(tot) for t in tot]
+    for valor, sinal in ((desconto, 1), (acrescimo, -1)):
+        dif = [linhas[i][0] * abs(linhas[i][2] - linhas[i][1])
+               if linhas[i][1] and sinal * (linhas[i][2] - linhas[i][1]) > TOL else 0 for i in val]
+        usa = min(valor, sum(dif))
+        if usa > 0:
+            tot = [t - sinal * e * usa / sum(dif) for t, e in zip(tot, dif)]
+        resto = valor - usa
+        if resto > 0 and sum(tot) > 0:
+            base = sum(tot)
+            tot = [t - sinal * t * resto / base for t in tot]
     for i, t in zip(val, tot):
         final[i] = round(max(t, 0) / linhas[i][0], 6)
     return final
+
+
+def _acrescimos_form(form):
+    """Acréscimos digitados na tela: [{desc, valor}], só os que têm valor."""
+    out = []
+    for desc, valor in zip(form.getlist('acr_desc'), form.getlist('acr_valor')):
+        v = _f(valor)
+        if v and v > 0:
+            out.append({'desc': desc.strip()[:40] or 'Outras despesas', 'valor': round(v, 2)})
+    return out
+
+
+def _acrescimos(ped):
+    return json.loads(ped['acrescimos_nf']) if ped['acrescimos_nf'] else []
 
 
 def _separar_restante(db, ped, itens, chegou, quem, agora):
@@ -308,7 +327,7 @@ def init_tables(db):
         db.execute('ALTER TABLE oc_itens ADD COLUMN destino_entrada TEXT')
     # separação por produto (parcial): quando/quem separou, avaria e consumo interno baixados da Central
     for c, t in (('sep_em', 'TEXT'), ('sep_por', 'TEXT'), ('qtd_avaria', 'REAL'), ('qtd_consumo', 'REAL'),
-                 ('obs_baixa', 'TEXT'), ('preco_bruto', 'REAL'), ('qtd_ajuste', 'REAL'), ('revisado_por', 'TEXT')):   # preco_bruto = impresso na nota; preco_nf = já com o desconto
+                 ('obs_baixa', 'TEXT'), ('preco_bruto', 'REAL'), ('qtd_ajuste', 'REAL'), ('revisado_por', 'TEXT')):   # preco_bruto = impresso na nota; preco_nf = já com o desconto e os acréscimos
         if c not in cols:
             db.execute(f'ALTER TABLE oc_itens ADD COLUMN {c} {t}')
     # configurações do módulo (ex.: senha de quem aprova divergência de compra, guardada só como hash)
@@ -320,6 +339,8 @@ def init_tables(db):
             db.execute(f'ALTER TABLE oc_forn_extra ADD COLUMN {c} {t}')
     if 'desconto_nf' not in [r[1] for r in db.execute('PRAGMA table_info(oc_pedidos)').fetchall()]:
         db.execute('ALTER TABLE oc_pedidos ADD COLUMN desconto_nf REAL')
+    if 'acrescimos_nf' not in [r[1] for r in db.execute('PRAGMA table_info(oc_pedidos)').fetchall()]:
+        db.execute('ALTER TABLE oc_pedidos ADD COLUMN acrescimos_nf TEXT')   # JSON [{desc, valor}]: IPI, frete...
     # separação por PDV: o que já saiu de cada PDV e o que está reservado (pendente) para ele
     cols = [r[1] for r in db.execute('PRAGMA table_info(oc_distrib)').fetchall()]
     for c, t in (('qtd_reservada', 'REAL'), ('sep_em', 'TEXT'), ('sep_por', 'TEXT')):
@@ -1150,7 +1171,7 @@ def register(app, get_db, cafe_insumos=None):
         na_central = _txt_central([(it['saldo'], it['unidade']) for it in itens]) if ped['status'] == 'separado' else ''
         return render_template('oc_ver.html', ped=ped, itens=itens, TIPOS=TIPOS, STATUS=STATUS,
                                destinos=usados, tem_div=tem_div, n_sep=n_sep, hist=hist, arquivos=arquivos,
-                               na_central=na_central)
+                               na_central=na_central, acrescimos=_acrescimos(ped))
 
     @app.route('/compras-pedidos/<int:pid>/excluir', methods=['POST'])
     def oc_excluir(pid):
@@ -1273,31 +1294,34 @@ def register(app, get_db, cafe_insumos=None):
 
     @app.route('/compras-pedidos/<int:pid>/desconto', methods=['POST'])
     def oc_salvar_desconto(pid):
-        """Desconto lançado (ou corrigido) depois da conferência: refaz o preço final de cada produto."""
+        """Desconto e acréscimos lançados (ou corrigidos) depois da conferência: refaz o preço final de cada produto."""
         db = get_db(); init_tables(db)
         ped, itens = _carregar(db, pid)
         volta = redirect(url_for('oc_ver', pid=pid))
         if not ped or ped['status'] == 'aberto':
             db.close(); return volta
         desconto = max(_f(request.form.get('desconto_nf')) or 0, 0)
+        acresc = _acrescimos_form(request.form)
+        mais = sum(a['valor'] for a in acresc)
         brutos = [(it['qtd_recebida'] or 0, it['preco_unit'],
                    it['preco_bruto'] if it['preco_bruto'] is not None else it['preco_nf']) for it in itens]
         if desconto and desconto >= sum(q * (b or 0) for q, _, b in brutos):
             db.close()
             flash('O desconto não pode ser maior que o total da nota.', 'danger')
             return volta
-        for it, (_, _, bruto), p in zip(itens, brutos, _precos_com_desconto(brutos, desconto)):
+        for it, (_, _, bruto), p in zip(itens, brutos, _precos_finais(brutos, desconto, mais)):
             db.execute('UPDATE oc_itens SET preco_nf=?, preco_bruto=? WHERE id=?', (p, bruto, it['id']))
             # só corrige o cadastro se o preço de lá ainda for o desta nota (não mexe se já houve compra mais nova)
             atual = _preco_cadastro(db, ped['tipo'], it['ref_id'])[0] if it['ref_id'] else None
             if atual is not None and it['preco_nf'] is not None and abs(atual - it['preco_nf']) < TOL:
                 _registrar_preco(db, ped['tipo'], it['ref_id'], it['nome'], it['unidade'], p, ped['fornecedor'], pid,
-                                 'desconto na nota')
-        db.execute('UPDATE oc_pedidos SET desconto_nf=? WHERE id=?', (desconto or None, pid))
+                                 'desconto/acréscimo na nota')
+        db.execute('UPDATE oc_pedidos SET desconto_nf=?, acrescimos_nf=? WHERE id=?',
+                   (desconto or None, json.dumps(acresc, ensure_ascii=False) if acresc else None, pid))
         db.commit()
         n = sum(1 for it in _carregar(db, pid)[1] if it['div_preco'])
         db.close()
-        flash(('Desconto da nota salvo. ' if desconto else 'Desconto da nota retirado. ')
+        flash('Desconto e acréscimos da nota salvos. '
               + (f'{n} produto(s) ainda com preço diferente do pedido.' if n else 'Os preços batem com o pedido.'),
               'warning' if n else 'success')
         return volta
@@ -1357,7 +1381,7 @@ def register(app, get_db, cafe_insumos=None):
                       revisado=0, revisado_em=NULL, obs_revisao=NULL WHERE pedido_id=?''', (pid,))
         db.execute('UPDATE oc_distrib SET qtd_separada=NULL WHERE item_id IN (SELECT id FROM oc_itens WHERE pedido_id=?)', (pid,))
         db.execute('''UPDATE oc_pedidos SET status='aberto', recebido_por=NULL, recebido_em=NULL,
-                      obs_recebimento=NULL, desconto_nf=NULL WHERE id=?''', (pid,))
+                      obs_recebimento=NULL, desconto_nf=NULL, acrescimos_nf=NULL WHERE id=?''', (pid,))
         db.commit(); db.close()
         flash(f'Recebimento do pedido #{pid} desfeito: a entrada saiu do estoque e o pedido voltou para "Aguardando entrega".', 'success')
         return redirect(url_for('oc_ver', pid=pid))
@@ -1441,6 +1465,7 @@ def register(app, get_db, cafe_insumos=None):
                     flash('Nada foi marcado como chegado: informe o que veio nesta nota.', 'danger')
                     return redirect(url_for('oc_conferir', pid=pid))
             desconto = max(_f(f.get('desconto_nf')) or 0, 0)
+            acresc = _acrescimos_form(f)
             brutos = []
             for it in itens:
                 p = _f(f.get(f'preco_{it["id"]}'))
@@ -1449,7 +1474,7 @@ def register(app, get_db, cafe_insumos=None):
                 db.close()
                 flash('O desconto não pode ser maior que o total da nota.', 'danger')
                 return redirect(url_for('oc_conferir', pid=pid))
-            finais = _precos_com_desconto(brutos, desconto)
+            finais = _precos_finais(brutos, desconto, sum(a['valor'] for a in acresc))
             for it, (q, _, bruto), p in zip(itens, brutos, finais):
                 if parcial and chegou[it['id']] <= TOL:
                     continue    # fica inteiro para a próxima nota
@@ -1472,9 +1497,10 @@ def register(app, get_db, cafe_insumos=None):
             if novo:
                 flash(f'O que não veio ficou no pedido #{novo}, aguardando a outra nota.', 'info')
             db.execute('''UPDATE oc_pedidos SET status='recebido', recebido_por=?, recebido_em=?,
-                          nf_numero=?, obs_recebimento=?, desconto_nf=? WHERE id=?''',
+                          nf_numero=?, obs_recebimento=?, desconto_nf=?, acrescimos_nf=? WHERE id=?''',
                        (quem, agora, f.get('nf_numero', '').strip() or None,
-                        f.get('obs_recebimento', '').strip() or None, desconto or None, pid))
+                        f.get('obs_recebimento', '').strip() or None, desconto or None,
+                        json.dumps(acresc, ensure_ascii=False) if acresc else None, pid))
             db.commit()
             _, novos = _carregar(db, pid)
             db.close()

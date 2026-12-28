@@ -39,10 +39,11 @@
   <button class="btn btn-sm btn-outline-primary">Salvar NF</button>
 </form>
 {% if ped.status != 'aberto' %}
-<form method="post" action="{{ url_for('oc_salvar_desconto', pid=ped.id) }}" class="d-flex align-items-center gap-2 mb-2 flex-wrap">
-  <label for="desconto_nf" class="fw-semibold small mb-0"><i class="bi bi-tag me-1"></i>Desconto na nota (R$)</label>
-  <input id="desconto_nf" name="desconto_nf" class="form-control form-control-sm text-end" style="max-width:120px" inputmode="decimal" value="{{ ('%.2f'|format(ped.desconto_nf)).replace('.', ',') if ped.desconto_nf else '' }}" placeholder="0,00">
-  <button class="btn btn-sm btn-outline-primary">Salvar desconto</button>
+<form method="post" action="{{ url_for('oc_salvar_desconto', pid=ped.id) }}" class="d-flex align-items-start gap-3 mb-2 flex-wrap">
+  <div><label for="desconto_nf" class="fw-semibold small mb-1"><i class="bi bi-tag me-1"></i>Desconto na nota (R$)</label>
+  <input id="desconto_nf" name="desconto_nf" class="form-control form-control-sm text-end" style="max-width:120px" inputmode="decimal" value="{{ ('%.2f'|format(ped.desconto_nf)).replace('.', ',') if ped.desconto_nf else '' }}" placeholder="0,00"></div>
+  {% with pequeno=true %}{% include "_oc_acrescimos.html" %}{% endwith %}
+  <button class="btn btn-sm btn-outline-primary mt-4">Salvar desconto e acréscimos</button>
 </form>
 {% endif %}
 <form method="post" action="{{ url_for('oc_nf_enviar', pid=ped.id) }}" enctype="multipart/form-data" class="d-flex align-items-center gap-2 mb-2 flex-wrap d-print-none">
@@ -70,7 +71,7 @@
 <p class="small mb-2"><i class="bi bi-truck me-1"></i>Separado por <strong>{{ ped.separado_por }}</strong> em {{ ped.separado_em[8:10] }}/{{ ped.separado_em[5:7] }} {{ ped.separado_em[11:16] }}</p>
 {% endif %}
 
-{% set rec = ped.status != 'aberto' %}
+{% set rec = ped.status != 'aberto' %}{% set acr = (acrescimos or [])|sum(attribute='valor') %}{% set aj = ped.desconto_nf or acr %}
 <div class="card shadow-sm"><div class="card-body p-0"><div class="table-responsive">
 <table class="table table-sm align-middle mb-0">
   <thead class="table-dark"><tr>
@@ -99,7 +100,7 @@
       {% if rec %}
       <td class="text-end {{ 'text-danger fw-bold' if it.div_qtd }}">{{ ('%g'|format(it.qtd_recebida or 0)).replace('.', ',') }}</td>
       <td class="text-end {{ 'text-danger fw-bold' if it.div_preco }}">{{ it.preco_nf|brl if it.preco_nf is not none else '—' }}
-        {% if ped.desconto_nf and it.bruto and (it.bruto - it.preco_nf)|abs > 0.004 %}<div class="small text-muted fw-normal text-nowrap">na nota {{ it.bruto|brl }}</div>{% endif %}</td>
+        {% if aj and it.bruto and (it.bruto - it.preco_nf)|abs > 0.004 %}<div class="small text-muted fw-normal text-nowrap">na nota {{ it.bruto|brl }}</div>{% endif %}</td>
       <td class="text-end">{{ (it.total_nf or 0)|brl }}</td>
       {% endif %}
     </tr>
@@ -108,8 +109,8 @@
   <tfoot><tr class="table-light fw-bold">
     <td colspan="{{ 4 + destinos|length + (1 if tem_div else 0) }}">Total</td>
     <td class="text-end">{{ ns.tp|brl }}</td>
-    {% if rec %}<td colspan="2"></td><td class="text-end">{{ ((ns.tb - ped.desconto_nf) if ped.desconto_nf else ns.tn)|brl }}
-      {% if ped.desconto_nf %}<div class="small text-muted fw-normal text-nowrap">{{ ns.tb|brl }} − desconto {{ ped.desconto_nf|brl }}</div>{% endif %}</td>{% endif %}
+    {% if rec %}<td colspan="2"></td><td class="text-end">{{ ((ns.tb - (ped.desconto_nf or 0) + acr) if aj else ns.tn)|brl }}
+      {% if aj %}<div class="small text-muted fw-normal text-nowrap">produtos {{ ns.tb|brl }}</div>{% if ped.desconto_nf %}<div class="small text-muted fw-normal text-nowrap">− desconto {{ ped.desconto_nf|brl }}</div>{% endif %}{% for a in acrescimos %}<div class="small text-muted fw-normal text-nowrap">+ {{ a.desc }} {{ a.valor|brl }}</div>{% endfor %}{% endif %}</td>{% endif %}
   </tr></tfoot>
 </table>
 </div></div></div>

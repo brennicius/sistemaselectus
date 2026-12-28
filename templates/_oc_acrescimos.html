@@ -1,0 +1,27 @@
+{# Acréscimos da nota (IPI, frete, outras despesas...): uma linha por valor. Usado na conferência e na tela do pedido. #}
+<div id="acr-box">
+  <div class="fw-semibold mb-1 {{ 'small' if pequeno else '' }}">Acréscimos na nota (R$)</div>
+  <div id="acr-linhas" class="d-flex flex-column gap-1"></div>
+  <button type="button" id="acr-mais" class="btn btn-sm btn-link p-0 mt-1 text-decoration-none d-print-none"><i class="bi bi-plus-lg me-1"></i>Adicionar acréscimo</button>
+  <datalist id="acr-tipos"><option>IPI</option><option>ICMS-ST</option><option>Frete</option><option>Seguro</option><option>Outras despesas</option></datalist>
+</div>
+<script>
+(() => {
+  const box = document.getElementById('acr-linhas');
+  const mais = (desc, valor, foco) => {
+    const d = document.createElement('div'); d.className = 'd-flex gap-1 align-items-center acr';
+    d.innerHTML = `<input name="acr_desc" class="form-control form-control-sm" style="width:150px" list="acr-tipos" autocomplete="off" placeholder="IPI, frete…" aria-label="Tipo do acréscimo">
+      <input name="acr_valor" class="form-control form-control-sm text-end" style="width:105px;background:#fff3cd;border-color:#ffc107;font-weight:600" inputmode="decimal" placeholder="0,00" aria-label="Valor do acréscimo">
+      <button type="button" class="btn btn-sm btn-link text-danger p-0" title="Remover acréscimo"><i class="bi bi-x-lg"></i></button>`;
+    const [a, b] = d.querySelectorAll('input'); a.value = desc; b.value = valor;
+    d.querySelector('button').addEventListener('click', () => {
+      d.remove(); if (!box.children.length) mais('', '');
+      box.dispatchEvent(new Event('input', {bubbles: true}));
+    });
+    box.appendChild(d); if (foco) a.focus();
+  };
+  {{ (acrescimos or [])|tojson }}.forEach(x => mais(x.desc, x.valor.toFixed(2).replace('.', ',')));
+  if (!box.children.length) mais('', '');
+  document.getElementById('acr-mais').addEventListener('click', () => mais('', '', true));
+})();
+</script>
