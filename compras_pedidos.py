@@ -2057,6 +2057,8 @@ def register(app, get_db, cafe_insumos=None):
                WHERE e.status=?''' + filtro.replace('pdv', 'e.pdv') + '''
                GROUP BY e.id ORDER BY e.id ''' + ('DESC' if aba in ('concluida', 'cancelada') else ''),
             (aba,) + par).fetchall()]
+        for e in envs:  # produtos da folha, para abrir na própria lista
+            e['linhas'] = _envio(db, e['id'])[1]
         busca = (request.args.get('q') or '').strip()
         movs, mais = _movimentos(db, pdv, busca) if aba == 'fluxo' else ([], False)
         pdvs = sorted({r[0] for r in db.execute('SELECT DISTINCT pdv FROM oc_envios').fetchall()}

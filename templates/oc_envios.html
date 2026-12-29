@@ -102,13 +102,16 @@
     <div class="card-body text-muted">Nada reservado{{ ' para o ' ~ pdv if pdv }}. Para reservar, digite as quantidades na separação da nota e clique em <b>Só reservar</b>.</div>
     {% endif %}
   {% elif envs %}
-  <div class="table-responsive"><table class="table table-sm table-hover align-middle mb-0">
+  {% set ncol = 7 + (aba != 'espera') + (aba == 'pendente') %}
+  <div class="card-body py-1 d-flex align-items-center gap-2 flex-wrap"><span class="small text-muted">Clique na linha para ver os produtos.</span>
+    <button type="button" class="btn btn-sm btn-outline-secondary py-0" id="abre-todas">Abrir todas</button></div>
+  <div class="table-responsive"><table class="table table-sm align-middle mb-0" id="tab-folhas">
     <thead class="table-dark"><tr><th>#</th><th>PDV</th><th class="text-end">Produtos</th><th class="text-end">Unidades</th><th>Notas</th>
       <th>Montada</th>{% if aba != 'espera' %}<th>Conferida</th>{% endif %}{% if aba == 'pendente' %}<th class="text-end">Falta mandar</th>{% endif %}<th></th></tr></thead>
     <tbody>
     {% for e in envs %}
-      <tr>
-        <td class="fw-bold">{{ e.id }}</td>
+      <tr class="folha-l">
+        <td class="fw-bold text-nowrap"><button type="button" class="folha-b" aria-expanded="false" aria-controls="folha-{{ e.id }}" aria-label="Ver produtos da folha {{ e.id }}"><i class="bi bi-chevron-right me-1"></i>{{ e.id }}</button></td>
         <td class="fw-semibold">{{ e.pdv }}</td>
         <td class="text-end">{{ e.n_itens }}</td>
         <td class="text-end">{{ fmt(e.total) }}</td>
@@ -119,6 +122,16 @@
         <td class="text-end"><a href="{{ url_for('oc_envio', eid=e.id) }}" class="btn btn-sm {{ 'btn-success' if aba == 'espera' else 'btn-warning' if aba == 'pendente' else 'btn-outline-secondary' }} py-0">
           {{ 'Conferir' if aba == 'espera' else 'Resolver' if aba == 'pendente' else 'Abrir' }}</a></td>
       </tr>
+      <tr id="folha-{{ e.id }}" hidden><td colspan="{{ ncol }}" class="folha-d">
+        <table class="table table-sm align-middle mb-0">
+          <thead class="table-light"><tr><th>Produto</th><th class="text-end">Quantidade</th>{% if aba != 'espera' %}<th class="text-end">Conferida</th><th class="text-end">Faltou</th>{% endif %}<th>Nota</th></tr></thead>
+          <tbody>{% for l in e.linhas %}{{ cat.faixa(e.linhas, l, loop.index0, 3 if aba == 'espera' else 5) }}
+            <tr><td class="fw-semibold">{{ l.nome }}</td><td class="text-end fw-bold">{{ fmt(l.qtd) }}</td>
+              {% if aba != 'espera' %}<td class="text-end">{{ fmt(l.qtd_conferida) if l.qtd_conferida is not none else '–' }}</td>
+              <td class="text-end {{ 'text-danger fw-bold' if l.qtd_falta }}">{{ fmt(l.qtd_falta) if l.qtd_falta else '–' }}</td>{% endif %}
+              <td class="small">#{{ l.pedido_id }} {{ l.fornecedor or '' }}</td></tr>
+          {% endfor %}</tbody>
+        </table></td></tr>
     {% endfor %}
     </tbody>
   </table></div>
@@ -126,7 +139,25 @@
   <div class="card-body text-muted">Nenhuma separação {{ ENV_STATUS[aba]|lower }}{{ ' para o ' ~ pdv if pdv }}.</div>
   {% endif %}
 </div>
+<style>
+.folha-l{cursor:pointer}
+.folha-l:hover>td{background:#f1f5f9}
+.folha-l.aberta>td{background:#e8f0fe}
+.folha-b{border:0;background:none;padding:2px 6px 2px 0;font-weight:700;color:#0d6efd}
+.folha-b .bi{display:inline-block;transition:transform .15s}
+.folha-l.aberta .folha-b .bi{transform:rotate(90deg)}
+td.folha-d{padding:4px 8px 14px 28px;background:#f8fafc}
+.folha-d table{max-width:900px}
+</style>
 <script>
+(() => {
+  const ls = [...document.querySelectorAll('tr.folha-l')], todas = document.getElementById('abre-todas');
+  if (!todas) return;
+  const poe = (l, a) => { l.classList.toggle('aberta', a); l.nextElementSibling.hidden = !a; l.querySelector('.folha-b').setAttribute('aria-expanded', a); };
+  const rot = () => { todas.textContent = ls.every(l => l.classList.contains('aberta')) ? 'Fechar todas' : 'Abrir todas'; };
+  ls.forEach(l => l.addEventListener('click', ev => { if (ev.target.closest('a')) return; poe(l, !l.classList.contains('aberta')); rot(); }));
+  todas.addEventListener('click', () => { const a = !ls.every(l => l.classList.contains('aberta')); ls.forEach(l => poe(l, a)); rot(); });
+})();
 let desfazendo = false;
 function desfazer(f, pdv) {
   const q = f.quem.value.trim() || (prompt(`Quem está desfazendo a reserva do ${pdv}?`) || '').trim();
