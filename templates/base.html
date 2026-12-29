@@ -340,5 +340,18 @@
 
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 {% block scripts %}{% endblock %}
+<script>
+// Cabeçalho das tabelas com rolagem própria: se a página desce e o topo da caixa sai da tela, ele acompanha
+(() => {
+  const ajusta = () => document.querySelectorAll('.table-responsive > table > thead').forEach(h => {
+    if (getComputedStyle(h).position !== 'sticky') return;
+    const t = Math.max(0, Math.round(-h.closest('.table-responsive').getBoundingClientRect().top)) + 'px';
+    if (h.style.top !== t) h.style.top = t;
+  });
+  window.addEventListener('scroll', ajusta, {passive: true});
+  window.addEventListener('resize', ajusta);
+  ajusta();
+})();
+</script>
 </body>
 </html>
