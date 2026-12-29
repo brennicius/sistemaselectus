@@ -24,6 +24,39 @@
 {% endif %}
 
 {% macro fq(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
+{% if sem_nota %}
+<details id="sem-nota" class="alert alert-info py-2 mb-3">
+  <summary style="cursor:pointer"><i class="bi bi-file-earmark-plus me-1"></i>
+    <strong>{{ sem_nota|length }}</strong> produto(s) na Central <strong>sem nota</strong>, por isso não dá para separar nem reservar.
+    <span class="btn btn-sm btn-primary py-0 ms-1">Criar nota do estoque sem nota</span></summary>
+  <form method="post" action="{{ url_for('oc_nota_inventario') }}" class="mt-2" onsubmit="return criarNota(this)">
+    <input type="hidden" name="tela" value="1"><input type="hidden" name="confirmo" value="CRIAR NOTA DE INVENTARIO">
+    <p class="small mb-2">É o saldo digitado direto no estoque da Central. A nota <b>não soma nada ao estoque</b>, só permite mandar esses produtos aos PDVs.
+      Confira as quantidades antes; se alguma estiver errada, desmarque o produto e corrija na tela do estoque da Central.</p>
+    <div class="table-responsive bg-white rounded" style="max-height:340px;overflow:auto">
+    <table class="table table-sm align-middle mb-0">
+      <thead class="table-light" style="position:sticky;top:0"><tr>
+        <th style="width:36px"><input type="checkbox" class="form-check-input" checked aria-label="Marcar todos" onchange="this.closest('table').querySelectorAll('[name=ref]').forEach(c => c.checked = this.checked)"></th>
+        <th>Produto</th><th>Categoria</th><th class="text-end pe-3">Quantidade sem nota</th></tr></thead>
+      <tbody>{% for r, q in sem_nota %}<tr>
+        <td><input type="checkbox" class="form-check-input" name="ref" value="{{ r.id }}" checked aria-label="{{ r.nome }}"></td>
+        <td class="fw-semibold">{{ r.nome }}</td><td>{{ r.categoria }}</td><td class="text-end pe-3">{{ fq(q) }} <span class="small text-muted">{{ r.unidade or '' }}</span></td></tr>{% endfor %}</tbody>
+    </table></div>
+    <div class="d-flex gap-2 align-items-end mt-2 flex-wrap">
+      <div><label class="form-label small fw-semibold mb-1" for="nota_quem">Quem está criando</label>
+        <input id="nota_quem" name="quem" class="form-control form-control-sm" required></div>
+      <button class="btn btn-sm btn-primary"><i class="bi bi-file-earmark-plus me-1"></i>Criar nota e ir para a separação</button>
+    </div>
+  </form>
+</details>
+<script>
+function criarNota(f) {
+  const n = f.querySelectorAll('[name=ref]:checked').length;
+  if (!n) { alert('Marque pelo menos um produto.'); return false; }
+  return confirm(`Criar a nota de inventário com ${n} produto(s)?\n\nO estoque da Central não muda.`);
+}
+</script>
+{% endif %}
 {% if sem_sep %}
 <details id="sem-separacao" class="alert alert-warning py-2 mb-3" open>
   <summary style="cursor:pointer"><i class="bi bi-boxes me-1"></i>

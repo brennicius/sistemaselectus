@@ -357,6 +357,9 @@ def init_tables(db):
         db.execute("UPDATE oc_sep_log SET destino='Ajuste de inventário', obs='Ajuste de inventário: sobra sem destino conhecido (zerada a pedido do Antonio em 23/12)' WHERE id=?", (l[0],))
     # 24/12/2026: o nome da nota de inventário #20 foi gravado com o acento codificado errado
     db.execute("UPDATE oc_pedidos SET fornecedor='Contagem de inventário 24/12' WHERE fornecedor='Contagem de invent%E1rio 24/12'")
+    db.execute("UPDATE oc_pedidos SET fornecedor='Contagem de inventário 29/12' WHERE fornecedor='Contagem de invent%E1rio 29/12'")
+    for tab, col in (('oc_pedidos', 'recebido_por'), ('oc_historico', 'por')):
+        db.execute(f"UPDATE {tab} SET {col}='Antonio (lançado pelo Estag)' WHERE {col}='Antonio (lan%E7ado pelo Estag)'")
     db.commit()
     _iniciar_precos(db)
     _iniciar_packs(db)
@@ -431,6 +434,20 @@ def _saldo_livre(db, todos=False):
         if da_nota > TOL and g['livre'] > TOL:
             out.append(g)
     return sorted(out, key=lambda g: (g['nome'] or '').upper())
+
+
+def _sem_nota(db):
+    """Estoque de revenda da Central sem nota aberta por trás (saldo digitado direto na tela da Central):
+    [(produto, quantidade)]. Sem nota, o produto não aparece para separar nem reservar."""
+    livres, out = _saldo_livre(db, todos=True), []
+    for r in db.execute("""SELECT id, nome, unidade, categoria, estoque_atual, preco FROM estoque_revenda
+                           WHERE pdv='Central' AND COALESCE(estoque_atual,0)>0 ORDER BY categoria, nome""").fetchall():
+        g = livres.get(('revenda', r['id']))
+        ja = sum(n['qtd'] for n in g['notas']) + g['plano'] if g else 0   # já coberto por outra nota
+        q = round(r['estoque_atual'] - ja, 4)
+        if q > TOL:
+            out.append((r, q))
+    return out
 
 
 def _txt_central(pares):
@@ -1001,13 +1018,14 @@ def register(app, get_db, cafe_insumos=None):
                 WHERE i.pedido_id=? AND (d.sep_em IS NOT NULL OR d.qtd_reservada IS NOT NULL) LIMIT 1''', (p['id'],)).fetchone() is not None
         ndiv = contar_divergencias(db)
         sem_sep = _saldo_livre(db)
+        sem_nota = _sem_nota(db)
         na_central = _na_central_por_pedido(db)
         fornecedores = [r[0] for r in db.execute(
             'SELECT DISTINCT fornecedor FROM oc_pedidos ORDER BY fornecedor COLLATE NOCASE').fetchall()]
         por_pdv = {d: {k: len(v) for k, v in x.items()} for d, x in _por_pdv(db).items()}
         db.close()
         return render_template('oc_lista.html', pedidos=peds, TIPOS=TIPOS, STATUS=STATUS,
-                               tipo=tipo, status=status, ndiv=ndiv, sem_sep=sem_sep, fornecedores=fornecedores,
+                               tipo=tipo, status=status, ndiv=ndiv, sem_sep=sem_sep, sem_nota=sem_nota, fornecedores=fornecedores,
                                na_central=na_central, por_pdv=por_pdv,
                                fornecedor=forn, de=de, ate=ate, ordem=ordem, direc=direc,
                                hoje=datetime.now().strftime('%Y-%m-%d'))
@@ -2046,16 +2064,17 @@ def register(app, get_db, cafe_insumos=None):
         if not quem or f.get('confirmo') != 'CRIAR NOTA DE INVENTARIO':
             return jsonify({'ok': False, 'erro': 'informe quem e a confirmação'}), 400
         db = get_db(); init_tables(db)
-        livres = _saldo_livre(db, todos=True)
         agora = datetime.now().strftime('%Y-%m-%d %H:%M')
-        itens = []
-        for r in db.execute("""SELECT id, nome, unidade, estoque_atual, preco FROM estoque_revenda
-                               WHERE pdv='Central' AND COALESCE(estoque_atual,0)>0 ORDER BY categoria, nome""").fetchall():
-            g = livres.get(('revenda', r['id']))
-            ja = round(sum(n['qtd'] for n in g['notas']) + g['plano'], 4) if g else 0   # já coberto por outra nota
-            q = round(r['estoque_atual'] - ja, 4)
-            if q > TOL:
-                itens.append((r, q))
+        itens = _sem_nota(db)
+        tela = f.get('tela') == '1'    # botão de Pedidos de Compra: só os produtos marcados, e volta para a separação
+        if tela:
+            forn = f'Contagem de inventário {agora[8:10]}/{agora[5:7]}'
+            marcados = set(f.getlist('ref'))
+            itens = [(r, q) for r, q in itens if str(r['id']) in marcados]
+            if not itens:
+                db.close()
+                flash('Nenhum produto para incluir: marque pelo menos um (ou a nota já foi criada).', 'warning')
+                return redirect(url_for('oc_lista'))
         if not itens:
             db.close(); return jsonify({'ok': False, 'erro': 'nenhum estoque sem nota na Central'}), 400
         pid = db.execute("""INSERT INTO oc_pedidos (tipo, fornecedor, data_pedido, data_prevista, status, obs,
@@ -2073,6 +2092,10 @@ def register(app, get_db, cafe_insumos=None):
                    (pid, 'nota_inventario', quem, 'Nota criada a partir do estoque contado na Central',
                     f'{len(itens)} produtos, {sum(q for _, q in itens):g} unidades', agora))
         db.commit(); db.close()
+        if tela:
+            flash(f'Nota #{pid} criada com {len(itens)} produto(s). O estoque da Central não mudou. '
+                  'Agora digite as quantidades por PDV e use Só reservar ou Confirmar separação.', 'success')
+            return redirect(url_for('oc_separacao', pid=pid))
         return jsonify({'ok': True, 'pedido': pid, 'produtos': len(itens), 'unidades': sum(q for _, q in itens)})
 
     @app.route('/separacoes/desfazer-reserva/<pdv>', methods=['POST'])
