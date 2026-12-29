@@ -289,6 +289,10 @@ def init_tables(db):
             nome TEXT, unidade TEXT, qtd REAL, qtd_conferida REAL, qtd_falta REAL, falta_acao TEXT,
             resolvido_por TEXT, resolvido_em TEXT
         );
+        CREATE TABLE IF NOT EXISTS oc_fluxo (
+            id INTEGER PRIMARY KEY AUTOINCREMENT, em TEXT, por TEXT, pdv TEXT, pedido_id INTEGER, item_id INTEGER,
+            nome TEXT, unidade TEXT, qtd REAL, de TEXT, para TEXT, envio_id INTEGER, obs TEXT
+        );
         CREATE TABLE IF NOT EXISTS oc_historico (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             pedido_id INTEGER, evento TEXT, por TEXT, motivo TEXT, detalhe TEXT, em TEXT
@@ -361,6 +365,7 @@ def init_tables(db):
     db.execute("UPDATE oc_pedidos SET fornecedor='Contagem de inventário 29/12' WHERE fornecedor='Contagem de invent%E1rio 29/12'")
     for tab, col in (('oc_pedidos', 'recebido_por'), ('oc_historico', 'por')):
         db.execute(f"UPDATE {tab} SET {col}='Antonio (lançado pelo Estag)' WHERE {col}='Antonio (lan%E7ado pelo Estag)'")
+    _iniciar_fluxo(db)
     db.commit()
     _iniciar_precos(db)
     _iniciar_packs(db)
@@ -671,7 +676,52 @@ def _planejar(it, pdvs):
             it['sug'][d] = it['plan'][d]
 
 
-def _envio_add(db, pdv, pid, it, q, quem, agora):
+# Fluxo: cada mudança de etapa de um produto de um PDV (pedido do usuário em 29/12/2026)
+FLUXO = {'central': 'Central', 'asep': 'A separar', 'reservado': 'Reservado', 'espera': 'Em espera', 'pendente': 'Pendente',
+         'concluida': 'Concluída', 'cancelada': 'Cancelada', 'ajustada': 'Ajustada', 'excluida': 'Nota excluída'}
+
+
+def _fluxo(db, agora, quem, pdv, pid, iid, nome, unidade, q, de, para, eid=None, obs=None):
+    if q is not None and q > TOL:
+        db.execute("""INSERT INTO oc_fluxo (em, por, pdv, pedido_id, item_id, nome, unidade, qtd, de, para, envio_id, obs)
+                      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)""",
+                   (agora, quem, pdv, pid, iid, nome, unidade, round(q, 4), de, para, eid, obs))
+
+
+def _origem(dist):
+    """De onde sai o que ainda não foi reservado: do planejado da nota ("A separar") ou do saldo da Central."""
+    d = dist or {}
+    return 'asep' if d.get('qtd_reservada') is None and not d.get('sep_em') and (d.get('qtd_pedida') or 0) > TOL else 'central'
+
+
+def _iniciar_fluxo(db):
+    """Uma vez só: monta o fluxo das folhas que já existiam. A etapa anterior delas não era registrada (de = NULL)."""
+    if db.execute("SELECT 1 FROM oc_config WHERE chave='fluxo_inicial'").fetchone():
+        return
+    velho = 'registro montado a partir da folha'
+    ls = [dict(r) for r in db.execute("""SELECT l.*, e.pdv, e.status, e.montado_por, e.montado_em, e.conferido_por, e.conferido_em
+                                         FROM oc_envio_itens l JOIN oc_envios e ON e.id=l.envio_id""").fetchall()]
+    movs = []
+    for l in ls:
+        def mov(em, por, q, de, para):
+            movs.append((em or '', l['id'], (em, por, l['pdv'], l['pedido_id'], l['item_id'], l['nome'], l['unidade'], q, de, para,
+                                             l['envio_id'], velho)))
+        mov(l['montado_em'], l['montado_por'], l['qtd'], None, 'espera')
+        falta = l['qtd_falta'] or 0
+        if l['status'] in ('concluida', 'pendente'):
+            depois = falta > TOL and (l['falta_acao'] == 'depois' or (l['resolvido_em'] or '') > (l['conferido_em'] or ''))
+            mov(l['conferido_em'], l['conferido_por'], round(l['qtd'] - falta, 4), 'espera', 'concluida')
+            mov(l['conferido_em'], l['conferido_por'], falta, 'espera', 'pendente' if depois else 'central')
+            if depois and l['resolvido_em']:
+                mov(l['resolvido_em'], l['resolvido_por'], falta, 'pendente', 'central' if l['falta_acao'] == 'central' else 'concluida')
+        elif l['status'] in ('cancelada', 'ajustada'):
+            mov(l['conferido_em'], l['conferido_por'], l['qtd'], 'espera', 'central' if l['status'] == 'cancelada' else 'ajustada')
+    for em, _, m in sorted(movs, key=lambda x: (x[0], x[1])):
+        _fluxo(db, m[0], m[1], *m[2:7], m[7], m[8], m[9], m[10], m[11])
+    db.execute("INSERT INTO oc_config (chave, valor) VALUES ('fluxo_inicial', ?)", (datetime.now().strftime('%Y-%m-%d %H:%M'),))
+
+
+def _envio_add(db, pdv, pid, it, q, quem, agora, reserva=0, de='central'):
     """Põe o que acabou de ser montado para um PDV na separação "Em espera" dele (uma por PDV a cada montagem)."""
     if q <= TOL:
         return
@@ -691,6 +741,9 @@ def _envio_add(db, pdv, pid, it, q, quem, agora):
     else:
         db.execute('INSERT INTO oc_envio_itens (envio_id, pedido_id, item_id, nome, unidade, qtd) VALUES (?,?,?,?,?,?)',
                    (eid, pid, it['id'], it['nome'], it['unidade'], round(q, 4)))
+    r = min(reserva, q)       # parte que estava reservada; o resto sai do planejado ou do saldo da Central
+    _fluxo(db, agora, quem, pdv, pid, it['id'], it['nome'], it['unidade'], r, 'reservado', 'espera', eid)
+    _fluxo(db, agora, quem, pdv, pid, it['id'], it['nome'], it['unidade'], q - r, de, 'espera', eid)
 
 
 def _envios_criados(db, quem, agora):
@@ -700,12 +753,14 @@ def _envios_criados(db, quem, agora):
     return [f'{db.execute("SELECT pdv FROM oc_envios WHERE id=?", (i,)).fetchone()[0]} #{i}' for i in ids]
 
 
-def _envio_devolver(db, eid, pdv, pid, iid, q, quem, agora, motivo):
+def _envio_devolver(db, eid, pdv, pid, iid, q, quem, agora, motivo, de='espera'):
     """Volta para o saldo livre da Central uma quantidade que estava numa separação (falta ou cancelamento)."""
     if q <= TOL:
         return
     ped = db.execute('SELECT tipo FROM oc_pedidos WHERE id=?', (pid,)).fetchone()
     it = db.execute('SELECT ref_id FROM oc_itens WHERE id=?', (iid,)).fetchone()
+    li = db.execute('SELECT nome, unidade FROM oc_envio_itens WHERE envio_id=? AND item_id=?', (eid, iid)).fetchone()
+    _fluxo(db, agora, quem, pdv, pid, iid, li['nome'], li['unidade'], q, de, 'central', eid, motivo)
     db.execute('UPDATE oc_distrib SET qtd_separada=ROUND(COALESCE(qtd_separada,0)-?,4) WHERE item_id=? AND destino=?',
                (q, iid, pdv))
     if ped and ped['tipo'] == 'revenda' and it and it['ref_id']:
@@ -745,7 +800,8 @@ def _separar_item(db, ped, it, qs, agora_ok, avaria, consumo, obs, quem, agora):
         if sep:
             db.execute('UPDATE oc_distrib SET qtd_separada=?, qtd_reservada=NULL, sep_em=?, sep_por=? WHERE id=?',
                        (q, agora, quem, did))
-            _envio_add(db, d, ped['id'], it, q - ((dist or {}).get('qtd_separada') or 0), quem, agora)
+            _envio_add(db, d, ped['id'], it, q - ((dist or {}).get('qtd_separada') or 0), quem, agora, antes, _origem(dist))
+            _fluxo(db, agora, quem, d, ped['id'], iid, it['nome'], it['unidade'], antes - q, 'reservado', 'central')
             db.execute("""INSERT INTO oc_sep_log (pedido_id, item_id, rodada, destino, qtd, por, em, obs)
                           VALUES (?,?,?,?,?,?,?,NULL)""", (ped['id'], iid, rodada, d, q, quem, agora))
             _cafe_mov('Reserva', 'Central', antes)      # devolve a reserva e registra o envio
@@ -753,6 +809,9 @@ def _separar_item(db, ped, it, qs, agora_ok, avaria, consumo, obs, quem, agora):
         else:
             # não marcado: fica reservado para este PDV, fora do saldo livre da Central
             db.execute('UPDATE oc_distrib SET qtd_reservada=? WHERE id=?', (q, did))
+            alt = 'reserva alterada' if antes > TOL else None
+            _fluxo(db, agora, quem, d, ped['id'], iid, it['nome'], it['unidade'], q - antes, _origem(dist), 'reservado', None, alt)
+            _fluxo(db, agora, quem, d, ped['id'], iid, it['nome'], it['unidade'], antes - q, 'reservado', 'central', None, alt)
             _cafe_mov('Reserva', 'Central', antes - q)
             if q > TOL:
                 falta += 1
@@ -1267,6 +1326,11 @@ def register(app, get_db, cafe_insumos=None):
                     sum(it['total_pedido'] for it in itens), len(itens), json.dumps(snap, ensure_ascii=False),
                     ped['nf_numero'], ped['recebido_por'], ped['separado_por'], 1 if desfeito else 0,
                     quem, motivo or None, agora))
+        for it in itens:
+            for d, v in it['dist'].items():
+                if not v['sep_em'] and not it['sep_em']:
+                    _fluxo(db, agora, quem, d, pid, it['id'], it['nome'], it['unidade'], v['qtd_reservada'], 'reservado',
+                           'excluida', None, motivo or None)
         # se o preço atual do produto veio deste pedido, volta ao que era antes dele
         for ref in [r[0] for r in db.execute('SELECT DISTINCT ref_id FROM oc_precos WHERE pedido_id=?', (pid,)).fetchall()]:
             ult = db.execute('SELECT * FROM oc_precos WHERE tipo=? AND ref_id=? ORDER BY id DESC LIMIT 1',
@@ -1919,6 +1983,29 @@ def register(app, get_db, cafe_insumos=None):
                                           (eid,)).fetchall()]
         return dict(e), ls
 
+    def _movimentos(db, pdv='', busca='', eid=None, limite=1500):
+        """Movimentos do fluxo, do mais novo para o mais antigo, juntando os produtos que mudaram de etapa juntos."""
+        w, par = ['1=1'], []
+        if pdv:
+            w.append('pdv=?'); par.append(pdv)
+        if eid:
+            # a folha e, antes dela, as reservas dos mesmos produtos que viraram a folha
+            w.append("""(envio_id=? OR (envio_id IS NULL AND EXISTS (SELECT 1 FROM oc_fluxo x WHERE x.envio_id=? AND x.de='reservado'
+                         AND x.item_id=oc_fluxo.item_id AND x.pdv=oc_fluxo.pdv AND x.id>oc_fluxo.id)))""")
+            par += [eid, eid]
+        rs = [dict(r) for r in db.execute(f"SELECT * FROM oc_fluxo WHERE {' AND '.join(w)} ORDER BY id DESC", par).fetchall()]
+        if busca:
+            rs = [r for r in rs if all(p in _sem_acento(r['nome']) for p in _sem_acento(busca).split())]
+        mais, rs = len(rs) > limite, rs[:limite]
+        grupos = {}
+        for r in rs:
+            g = grupos.setdefault((r['em'], r['por'], r['pdv'], r['de'], r['para'], r['envio_id'], r['obs']), {**r, 'itens': [], 'total': 0})
+            g['itens'].append(r); g['total'] += r['qtd']
+        for g in grupos.values():
+            g['itens'].sort(key=lambda r: _sem_acento(r['nome']))
+            g['notas'] = sorted({r['pedido_id'] for r in g['itens']})
+        return list(grupos.values()), mais
+
     @app.route('/separacoes')
     def oc_envios():
         pdv = request.args.get('pdv', '')
@@ -1941,7 +2028,7 @@ def register(app, get_db, cafe_insumos=None):
             n['pdvs'].sort(key=PDVS_TODOS.index)
         asep = dict(sorted(asep.items()))
         aba = request.args.get('aba') or ('asep' if asep else 'reservado' if reservas else 'espera')
-        if aba not in ENV_STATUS and aba not in ('reservado', 'asep'):
+        if aba not in ENV_STATUS and aba not in ('reservado', 'asep', 'fluxo'):
             aba = 'espera'
         filtro, par = (' AND pdv=?', (pdv,)) if pdv else ('', ())
         cont = {k: db.execute('SELECT COUNT(*) FROM oc_envios WHERE status=?' + filtro, (k,) + par).fetchone()[0]
@@ -1956,11 +2043,13 @@ def register(app, get_db, cafe_insumos=None):
                WHERE e.status=?''' + filtro.replace('pdv', 'e.pdv') + '''
                GROUP BY e.id ORDER BY e.id ''' + ('DESC' if aba in ('concluida', 'cancelada') else ''),
             (aba,) + par).fetchall()]
+        busca = (request.args.get('q') or '').strip()
+        movs, mais = _movimentos(db, pdv, busca) if aba == 'fluxo' else ([], False)
         pdvs = sorted({r[0] for r in db.execute('SELECT DISTINCT pdv FROM oc_envios').fetchall()}
                       | {d for d, v in porpdv.items() if v['reservado'] or v['planejado']})
         db.close()
         return render_template('oc_envios.html', envs=envs, aba=aba, pdv=pdv, pdvs=pdvs, cont=cont, ENV_STATUS=ENV_STATUS,
-                               reservas=reservas, asep=asep)
+                               reservas=reservas, asep=asep, movs=movs, mais=mais, busca=busca, FLUXO=FLUXO)
 
     @app.route('/separacoes/<int:eid>', methods=['GET', 'POST'])
     def oc_envio(eid):
@@ -1994,6 +2083,10 @@ def register(app, get_db, cafe_insumos=None):
                 for l, c, falta, como in plano:
                     db.execute('UPDATE oc_envio_itens SET qtd_conferida=?, qtd_falta=?, falta_acao=? WHERE id=?',
                                (c, falta if falta > TOL else None, como, l['id']))
+                    base = (db, agora, quem, e['pdv'], l['pedido_id'], l['item_id'], l['nome'], l['unidade'])
+                    _fluxo(*base, c, 'espera', 'concluida', eid)
+                    if como == 'depois':
+                        _fluxo(*base, falta, 'espera', 'pendente', eid, 'faltou na conferência')
                     if como == 'central':
                         _envio_devolver(db, eid, e['pdv'], l['pedido_id'], l['item_id'], falta, quem, agora,
                                         'faltou na conferência')
@@ -2014,10 +2107,12 @@ def register(app, get_db, cafe_insumos=None):
                     db.close(); return volta
                 if como == 'central':
                     _envio_devolver(db, eid, e['pdv'], l['pedido_id'], l['item_id'], l['qtd_falta'], quem, agora,
-                                    'pendência devolvida')
+                                    'pendência devolvida', 'pendente')
                     db.execute("UPDATE oc_envio_itens SET falta_acao='central', resolvido_por=?, resolvido_em=? WHERE id=?",
                                (quem, agora, l['id']))
                 else:
+                    _fluxo(db, agora, quem, e['pdv'], l['pedido_id'], l['item_id'], l['nome'], l['unidade'], l['qtd_falta'],
+                           'pendente', 'concluida', eid, 'falta enviada')
                     db.execute('UPDATE oc_envio_itens SET qtd_conferida=qtd, resolvido_por=?, resolvido_em=? WHERE id=?',
                                (quem, agora, l['id']))
                 if not db.execute("""SELECT 1 FROM oc_envio_itens WHERE envio_id=? AND falta_acao='depois'
@@ -2036,8 +2131,9 @@ def register(app, get_db, cafe_insumos=None):
                 flash(f'Separação #{eid} cancelada: os produtos voltaram para o saldo da Central.', 'success')
                 return redirect(url_for('oc_envios'))
             db.close(); return volta
+        movs = _movimentos(db, eid=eid)[0][::-1]
         db.close()
-        return render_template('oc_envio.html', e=e, ls=ls, ENV_STATUS=ENV_STATUS)
+        return render_template('oc_envio.html', e=e, ls=ls, ENV_STATUS=ENV_STATUS, movs=movs, FLUXO=FLUXO)
 
     @app.route('/compras-pedidos/ajuste-geral-revenda', methods=['POST'])
     def oc_ajuste_geral_revenda():
@@ -2066,6 +2162,12 @@ def register(app, get_db, cafe_insumos=None):
                        (p['id'], 'ajustado', quem, motivo, f'status anterior: {p["status"]}', agora))
         envs = db.execute("SELECT id FROM oc_envios WHERE status IN ('espera','pendente')").fetchall()
         for e in envs:
+            ev, ls = _envio(db, e['id'])
+            for l in ls:
+                pend = ev['status'] == 'pendente'
+                if not pend or (l['falta_acao'] == 'depois' and not l['resolvido_em']):
+                    _fluxo(db, agora, quem, ev['pdv'], l['pedido_id'], l['item_id'], l['nome'], l['unidade'],
+                           l['qtd_falta'] if pend else l['qtd'], ev['status'], 'ajustada', ev['id'], 'ajuste geral de inventário')
             db.execute("UPDATE oc_envios SET status='ajustada', conferido_por=?, conferido_em=?, obs=? WHERE id=?",
                        (quem, agora, 'Fechada no ajuste geral de inventário (Central zerada e recontada)', e['id']))
         db.commit(); db.close()
@@ -2135,6 +2237,8 @@ def register(app, get_db, cafe_insumos=None):
             if marc and str(it['id']) not in marc:
                 continue
             db.execute('UPDATE oc_distrib SET qtd_reservada=NULL WHERE item_id=? AND destino=?', (it['id'], pdv))
+            _fluxo(db, agora, quem, pdv, ped['id'], it['id'], it['nome'], it['unidade'], q, 'reservado',
+                   'asep' if (it['dist'][pdv].get('qtd_pedida') or 0) > TOL else 'central', None, 'reserva desfeita')
             if ped['tipo'] == 'revenda' and it['ref_id']:
                 db.execute('UPDATE estoque_revenda SET estoque_atual=COALESCE(estoque_atual,0)+? WHERE id=?', (q, it['ref_id']))
             elif ped['tipo'] == 'cafe':

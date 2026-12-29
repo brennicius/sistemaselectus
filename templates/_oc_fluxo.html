@@ -1,0 +1,28 @@
+{# Fluxo das separações: de qual etapa para qual etapa cada produto foi #}
+{% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
+{% macro dt(v) %}{% if v %}{{ v[8:10] }}/{{ v[5:7] }}/{{ v[2:4] }} {{ v[11:16] }}{% endif %}{% endmacro %}
+{% set cor = {'asep': 'bg-success', 'reservado': 'bg-primary', 'espera': 'bg-warning text-dark', 'pendente': 'bg-danger',
+              'concluida': 'bg-success', 'central': 'bg-light text-dark border', 'excluida': 'bg-dark'} %}
+{% macro etapa(k, F) %}{% if k %}<span class="badge {{ cor.get(k, 'bg-secondary') }}">{{ F.get(k, k) }}</span>{% else %}<span class="small text-muted" title="A etapa anterior não era registrada antes de 29/12/2026">sem registro</span>{% endif %}{% endmacro %}
+{% macro tabela(movs, F, folha=false) %}
+<div class="table-responsive"><table class="table table-sm align-middle mb-0">
+  <thead class="table-dark"><tr><th>Quando</th>{% if not folha %}<th>PDV</th>{% endif %}<th>Saiu de → foi para</th><th>Produtos</th>
+    <th class="text-end">Unidades</th>{% if not folha %}<th>Folha</th>{% endif %}<th>Nota</th><th>Quem</th></tr></thead>
+  <tbody>
+  {% for m in movs %}
+    <tr>
+      <td class="small text-nowrap">{{ dt(m.em) }}</td>
+      {% if not folha %}<td class="fw-semibold">{{ m.pdv }}</td>{% endif %}
+      <td class="text-nowrap">{{ etapa(m.de, F) }} <i class="bi bi-arrow-right mx-1" aria-label="para"></i> {{ etapa(m.para, F) }}
+        {% if m.obs %}<div class="small text-muted">{{ m.obs }}</div>{% endif %}</td>
+      <td class="small">{% if m.itens|length == 1 %}{{ m.itens[0].nome }}{% else %}<details><summary>{{ m.itens|length }} produtos</summary>
+        {% for i in m.itens %}<div><b>{{ fmt(i.qtd) }}</b> {{ i.nome }}</div>{% endfor %}</details>{% endif %}</td>
+      <td class="text-end fw-bold">{{ fmt(m.total) }}</td>
+      {% if not folha %}<td class="small">{% if m.envio_id %}<a href="{{ url_for('oc_envio', eid=m.envio_id) }}">#{{ m.envio_id }}</a>{% endif %}</td>{% endif %}
+      <td class="small">{% for n in m.notas %}{% if m.para == 'excluida' %}#{{ n }}{% else %}<a href="{{ url_for('oc_ver', pid=n) }}">#{{ n }}</a>{% endif %}{{ ', ' if not loop.last }}{% endfor %}</td>
+      <td class="small">{{ m.por or '' }}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table></div>
+{% endmacro %}

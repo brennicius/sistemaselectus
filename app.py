@@ -1,3 +1,9 @@
+# Hora de Salvador (UTC-3): o servidor online roda em UTC e gravava tudo 3 horas adiantado (29/12/2026)
+import os as _os, time as _time
+if hasattr(_time, 'tzset'):      # só existe no Linux; no Windows vale a hora do computador
+    _os.environ['TZ'] = '<-03>3'
+    _time.tzset()
+
 from flask import Flask, render_template, request, redirect, url_for, flash, jsonify, send_file
 import sqlite3, os, math, io, json
 import pandas as pd

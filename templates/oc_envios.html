@@ -2,6 +2,7 @@
 {% block title %}Separações{% endblock %}
 {% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
 {% macro dt(v) %}{% if v %}{{ v[8:10] }}/{{ v[5:7] }} {{ v[11:16] }}{% endif %}{% endmacro %}
+{% import '_oc_fluxo.html' as fx with context %}
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
   <div>
@@ -21,14 +22,23 @@
   <li class="nav-item"><a class="nav-link {{ 'active fw-semibold' if aba == k }}" href="{{ url_for('oc_envios', aba=k, pdv=pdv or None) }}">
     {{ nome }} <span class="badge {{ 'bg-warning text-dark' if k == 'espera' and cont[k] else 'bg-danger' if k == 'pendente' and cont[k] else 'bg-secondary' }}">{{ cont[k] }}</span></a></li>
   {% endfor %}
+  <li class="nav-item"><a class="nav-link {{ 'active fw-semibold' if aba == 'fluxo' }}" href="{{ url_for('oc_envios', aba='fluxo', pdv=pdv or None) }}"
+     title="Tudo o que mudou de etapa: quando, o quê e quem"><i class="bi bi-clock-history me-1"></i>Fluxo</a></li>
 </ul>
 <div class="card shadow-sm border-top-0 rounded-top-0">
   <div class="card-body py-2 d-flex gap-2 flex-wrap align-items-center">
     <span class="small text-muted">PDV:</span>
     <a href="{{ url_for('oc_envios', aba=aba) }}" class="btn btn-sm {{ 'btn-primary' if not pdv else 'btn-outline-primary' }}">Todos</a>
-    {% for d in pdvs %}<a href="{{ url_for('oc_envios', aba=aba, pdv=d) }}" class="btn btn-sm {{ 'btn-primary' if pdv == d else 'btn-outline-primary' }}">{{ d }}</a>{% endfor %}
+    {% for d in pdvs %}<a href="{{ url_for('oc_envios', aba=aba, pdv=d, q=busca or None) }}" class="btn btn-sm {{ 'btn-primary' if pdv == d else 'btn-outline-primary' }}">{{ d }}</a>{% endfor %}
+    {% if aba == 'fluxo' %}<form method="get" class="d-flex gap-1 ms-auto"><input type="hidden" name="aba" value="fluxo">{% if pdv %}<input type="hidden" name="pdv" value="{{ pdv }}">{% endif %}
+      <input type="search" name="q" value="{{ busca }}" class="form-control form-control-sm" placeholder="Buscar produto…" aria-label="Buscar produto no fluxo">
+      <button class="btn btn-sm btn-outline-secondary" aria-label="Buscar"><i class="bi bi-search"></i></button></form>{% endif %}
   </div>
-  {% if aba == 'asep' %}
+  {% if aba == 'fluxo' %}
+    {% if movs %}{{ fx.tabela(movs, FLUXO) }}
+    {% if mais %}<div class="card-body small text-muted">Mostrando os movimentos mais recentes. Para ver mais antigos, filtre por PDV ou busque o produto.</div>{% endif %}
+    {% else %}<div class="card-body text-muted">Nenhum movimento{{ ' do ' ~ pdv if pdv }}{{ ' com "' ~ busca ~ '"' if busca }}.</div>{% endif %}
+  {% elif aba == 'asep' %}
     {% if asep %}
     <div class="card-body pt-0 d-flex flex-column gap-3">
     {% for pid, n in asep.items() %}
