@@ -1,6 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Nova separação do saldo · pedido #{{ ped.id }}{% endblock %}
 {% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
+{% import '_oc_cat.html' as cat %}
 {% block content %}
 <div class="page-header d-flex justify-content-between align-items-start flex-wrap gap-2">
   <div>
@@ -35,7 +36,7 @@
     <th class="text-end text-nowrap">Fica na Central</th>
   </tr></thead>
   <tbody>
-  {% for it in itens %}
+  {% for it in itens %}{{ cat.linha(itens, it, loop.index0, pdvs|length + (7 if ped.tipo == 'revenda' else 6)) }}
     <tr data-saldo="{{ it.saldo }}">
       <td class="fw-semibold">{{ it.nome }} <span class="text-muted small fw-normal">{{ it.unidade or '' }}</span>
         <div class="small text-muted fw-normal">chegou {{ fmt(it.qtd_recebida) }} · enviado {{ fmt(it.enviado) }}{% if it.qtd_avaria %} · avaria {{ fmt(it.qtd_avaria) }}{% endif %}{% if it.qtd_consumo %} · consumo {{ fmt(it.qtd_consumo) }}{% endif %}{% if it.qtd_ajuste %} · ajuste {{ fmt(it.qtd_ajuste) }}{% endif %}</div>
@@ -73,7 +74,7 @@
 <script>
 const num = s => { s = (s || '').toString().trim(); if (s.includes(',')) s = s.replace(/\./g,'').replace(',','.'); const v = parseFloat(s); return isNaN(v) ? 0 : v; };
 function calc() {
-  document.querySelectorAll('#sal tbody tr').forEach(tr => {
+  document.querySelectorAll('#sal tbody tr[data-saldo]').forEach(tr => {
     let t = 0; tr.querySelectorAll('.q').forEach(i => t += num(i.value));
     const sob = Math.round((parseFloat(tr.dataset.saldo) - t) * 100) / 100;
     const c = tr.querySelector('.sobra');
@@ -95,5 +96,6 @@ function confirmar() {
 document.querySelectorAll('#sal .q').forEach(i => i.addEventListener('input', calc));
 document.querySelectorAll('#sal .ok').forEach(i => i.addEventListener('change', calc)); calc();
 </script>
+{{ cat.script('sal') }}
 {% endif %}
 {% endblock %}

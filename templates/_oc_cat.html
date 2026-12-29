@@ -1,0 +1,35 @@
+{# Linhas agrupadas por categoria (separação e nova separação do saldo). Usa it.cat, já em ordem; col = nº de colunas #}
+{% macro linha(itens, it, i, col) %}{% if it.cat and (i == 0 or itens[i - 1].cat != it.cat) %}
+<tr class="cat-l" title="Clique para recolher ou abrir"><td colspan="{{ col }}"><span class="cat-n" role="button" tabindex="0" aria-expanded="true"><i class="bi bi-chevron-down me-1"></i>{{ it.cat }}
+  <span class="fw-normal small ms-1">{{ itens|selectattr('cat', 'equalto', it.cat)|list|length }} produto(s)</span><span class="cat-q small ms-2"></span></span></td></tr>
+{% endif %}{% endmacro %}
+{% macro script(tab) %}
+<style>
+tr.cat-l td{background:#dbe7f3 !important;cursor:pointer;padding:5px 6px;border-top:2px solid #1a3a5c}
+.cat-n{position:sticky;left:6px;display:inline-block;font-weight:700;color:#1a3a5c}
+.cat-n .bi{display:inline-block;transition:transform .15s}
+tr.cat-l.fechada .bi{transform:rotate(-90deg)}
+.cat-q{color:#146c43;font-weight:600}
+tr.cat-oculta{display:none}
+@media print{tr.cat-oculta{display:table-row}}
+</style>
+<script>
+(() => {
+  const tab = document.getElementById('{{ tab }}'), cabs = [...tab.querySelectorAll('tr.cat-l')];
+  const linhas = c => { const l = []; for (let t = c.nextElementSibling; t && !t.classList.contains('cat-l'); t = t.nextElementSibling) l.push(t); return l; };
+  const v = i => parseFloat((i.value || '').replace(/\./g, '').replace(',', '.')) || 0;
+  // quantos produtos da categoria já têm quantidade digitada (aparece mesmo com ela recolhida)
+  const conta = () => cabs.forEach(c => {
+    const n = linhas(c).filter(t => [...t.querySelectorAll('input.q[name], input.bx-in[name]')].some(i => v(i) > 0)).length;
+    c.querySelector('.cat-q').textContent = n ? '· ' + n + ' com quantidade' : '';
+  });
+  cabs.forEach(c => {
+    const muda = () => { const f = c.classList.toggle('fechada'); linhas(c).forEach(t => t.classList.toggle('cat-oculta', f));
+      c.querySelector('.cat-n').setAttribute('aria-expanded', !f); };
+    c.addEventListener('click', muda);
+    c.querySelector('.cat-n').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); muda(); } });
+  });
+  tab.addEventListener('input', conta); conta();
+})();
+</script>
+{% endmacro %}

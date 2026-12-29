@@ -2,6 +2,7 @@
 estoque, alertas de divergência para o comprador e separação por PDV."""
 import os
 import json
+import unicodedata
 from datetime import datetime
 from flask import render_template, request, redirect, url_for, flash, jsonify, send_from_directory, abort
 from werkzeug.utils import secure_filename
@@ -637,6 +638,21 @@ def _carregar(db, pid):
         d['iniciado'] = bool(d['sep_em']) or any(x['sep_em'] or x['qtd_reservada'] is not None for x in d['dist'].values())
         itens.append(d)
     return ped, itens
+
+
+def _por_categoria(db, tipo, itens):
+    """Põe it['cat'] (categoria do cadastro de revenda) e ordena por categoria e nome, só para exibir."""
+    if tipo != 'revenda':
+        return itens
+    cats = {r[0]: r[1] for r in db.execute("SELECT id, categoria FROM estoque_revenda WHERE pdv='Central'").fetchall()}
+    for it in itens:
+        ref = it['its'][0]['ref_id'] if 'its' in it else it['ref_id']
+        it['cat'] = (cats.get(ref) or '').strip() or 'Sem categoria'
+    return sorted(itens, key=lambda it: (it['cat'] == 'Sem categoria', _sem_acento(it['cat']), _sem_acento(it['nome'])))
+
+
+def _sem_acento(s):
+    return ''.join(c for c in unicodedata.normalize('NFD', (s or '').upper()) if not unicodedata.combining(c))
 
 
 def _planejar(it, pdvs):
@@ -1655,6 +1671,7 @@ def register(app, get_db, cafe_insumos=None):
                   + (' Reservado: ' + '; '.join(f'{d}: {", ".join(x)}' for d, x in reservados.items()) + '.' if reservados else ''),
                   'warning' if resta else 'success')
             return redirect(aqui if resta else url_for('oc_lista'))
+        grupos = _por_categoria(db, tipo, grupos)
         db.close()
         reservas = {}
         for g in grupos:
@@ -1753,6 +1770,7 @@ def register(app, get_db, cafe_insumos=None):
                       + (' Reservado: ' + '; '.join(reservados) + '.' if reservados else '')
                       + f' Ainda falta(m) concluir {pend} produto(s) desta nota.', 'warning')
             return redirect(url_for('oc_separacao', pid=pid))
+        itens = _por_categoria(db, ped['tipo'], itens)
         db.close()
         usados = [d for d in PDVS_SEP if any((it['dist'].get(d) or {}).get('qtd_separada') for it in itens)]
         n_sep = sum(1 for it in itens if it['sep_em'] or ped['status'] == 'separado')
@@ -1884,6 +1902,7 @@ def register(app, get_db, cafe_insumos=None):
             elif not erros:
                 flash('Marque o ✔ e informe a quantidade dos produtos desta nova separação.', 'warning')
             return redirect(url_for('oc_separacao_saldo', pid=pid) if not feitos else url_for('oc_separacao', pid=pid))
+        itens = _por_categoria(db, ped['tipo'], itens)
         db.close()
         return render_template('oc_separacao_saldo.html', ped=ped, itens=itens, pdvs=PDVS_SEP, TIPOS=TIPOS)
 
