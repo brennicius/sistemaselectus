@@ -3,6 +3,11 @@
 <tr class="cat-l" title="Clique para recolher ou abrir"><td colspan="{{ col }}"><span class="cat-n" role="button" tabindex="0" aria-expanded="true"><i class="bi bi-chevron-down me-1"></i>{{ it.cat }}
   <span class="fw-normal small ms-1">{{ itens|selectattr('cat', 'equalto', it.cat)|list|length }} produto(s)</span><span class="cat-q small ms-2"></span></span></td></tr>
 {% endif %}{% endmacro %}
+{# Faixa simples, sem recolher: listas já prontas (reservado, folha). antes/depois = colunas vazias em volta da soma #}
+{% macro faixa(itens, l, i, col, campo='qtd') %}{% if i == 0 or itens[i - 1].cat != l.cat %}{% set g = itens|selectattr('cat', 'equalto', l.cat)|list %}
+<tr class="cat-f"><td colspan="{{ col }}" style="background:#dbe7f3;color:#1a3a5c;border-top:2px solid #1a3a5c"><b>{{ l.cat }}</b>
+  <span class="small ms-1">{{ g|length }} produto(s) · {{ ('%g'|format(g|sum(attribute=campo))).replace('.', ',') }} un.</span></td></tr>
+{% endif %}{% endmacro %}
 {% macro script(tab) %}
 <style>
 tr.cat-l td{background:#dbe7f3 !important;cursor:pointer;padding:5px 6px;border-top:2px solid #1a3a5c}

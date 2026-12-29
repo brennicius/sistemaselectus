@@ -365,6 +365,8 @@ def init_tables(db):
     db.execute("UPDATE oc_pedidos SET fornecedor='Contagem de inventário 29/12' WHERE fornecedor='Contagem de invent%E1rio 29/12'")
     for tab, col in (('oc_pedidos', 'recebido_por'), ('oc_historico', 'por')):
         db.execute(f"UPDATE {tab} SET {col}='Antonio (lançado pelo Estag)' WHERE {col}='Antonio (lan%E7ado pelo Estag)'")
+    # 29/12/2026: cadastrado em Açaí por engano; os outros sabores já estão em Sorvetes
+    db.execute("UPDATE estoque_revenda SET categoria='Sorvetes' WHERE nome='SORVETE GELLA SHOW TORTA DE LIMÃO' AND categoria='Açaí'")
     _iniciar_fluxo(db)
     db.commit()
     _iniciar_precos(db)
@@ -654,6 +656,15 @@ def _por_categoria(db, tipo, itens):
         ref = it['its'][0]['ref_id'] if 'its' in it else it['ref_id']
         it['cat'] = (cats.get(ref) or '').strip() or 'Sem categoria'
     return sorted(itens, key=lambda it: (it['cat'] == 'Sem categoria', _sem_acento(it['cat']), _sem_acento(it['nome'])))
+
+
+def _linhas_por_categoria(db, linhas):
+    """O mesmo para listas que misturam notas de revenda e de café (reservado por PDV e folha)."""
+    cats = {r[0]: r[1] for r in db.execute("SELECT id, categoria FROM estoque_revenda WHERE pdv='Central'").fetchall()}
+    for l in linhas:
+        tipo = l['ped']['tipo'] if 'ped' in l else l['tipo']
+        l['cat'] = 'Café' if tipo == 'cafe' else (cats.get(l['ref_id']) or '').strip() or 'Sem categoria'
+    return sorted(linhas, key=lambda l: (l['cat'] == 'Sem categoria', _sem_acento(l['cat']), _sem_acento(l['nome'])))
 
 
 def _sem_acento(s):
@@ -1092,7 +1103,7 @@ def register(app, get_db, cafe_insumos=None):
             p['iniciado'] = p['n_sep'] > 0 or db.execute('''SELECT 1 FROM oc_distrib d JOIN oc_itens i ON i.id=d.item_id
                 WHERE i.pedido_id=? AND (d.sep_em IS NOT NULL OR d.qtd_reservada IS NOT NULL) LIMIT 1''', (p['id'],)).fetchone() is not None
         ndiv = contar_divergencias(db)
-        sem_sep = _saldo_livre(db)
+        sem_sep = _linhas_por_categoria(db, _saldo_livre(db))
         sem_nota = _sem_nota(db)
         na_central = _na_central_por_pedido(db)
         fornecedores = [r[0] for r in db.execute(
@@ -1978,10 +1989,11 @@ def register(app, get_db, cafe_insumos=None):
         e = db.execute('SELECT * FROM oc_envios WHERE id=?', (eid,)).fetchone()
         if not e:
             return None, []
-        ls = [dict(r) for r in db.execute('''SELECT l.*, p.fornecedor, p.nf_numero, p.tipo FROM oc_envio_itens l
+        ls = [dict(r) for r in db.execute('''SELECT l.*, p.fornecedor, p.nf_numero, p.tipo, i.ref_id FROM oc_envio_itens l
+                                             LEFT JOIN oc_itens i ON i.id=l.item_id
                                              JOIN oc_pedidos p ON p.id=l.pedido_id WHERE l.envio_id=? ORDER BY l.nome''',
                                           (eid,)).fetchall()]
-        return dict(e), ls
+        return dict(e), _linhas_por_categoria(db, ls)
 
     def _movimentos(db, pdv='', busca='', eid=None, limite=1500):
         """Movimentos do fluxo, do mais novo para o mais antigo, juntando os produtos que mudaram de etapa juntos."""
@@ -2012,7 +2024,7 @@ def register(app, get_db, cafe_insumos=None):
         db = get_db(); init_tables(db)
         # aba "Reservado": o que está guardado na Central para cada PDV e ainda não virou folha
         porpdv = _por_pdv(db)
-        reservas = {d: v['reservado'] for d, v in porpdv.items() if v['reservado'] and (not pdv or d == pdv)}
+        reservas = {d: _linhas_por_categoria(db, v['reservado']) for d, v in porpdv.items() if v['reservado'] and (not pdv or d == pdv)}
         # aba "A separar": notas recebidas com planejado por PDV que ainda não foi separado nem reservado
         asep = {}
         for d, v in porpdv.items():
@@ -2022,10 +2034,12 @@ def register(app, get_db, cafe_insumos=None):
                 n = asep.setdefault(l['ped']['id'], {'ped': l['ped'], 'pdvs': [], 'itens': {}, 'un': 0})
                 if d not in n['pdvs']:
                     n['pdvs'].append(d)
-                n['itens'].setdefault(l['nome'], {'unidade': l['unidade'], 'q': {}})['q'][d] = l['qtd']
+                n['itens'].setdefault(l['nome'], {'unidade': l['unidade'], 'ref_id': l['ref_id'], 'q': {}})['q'][d] = l['qtd']
                 n['un'] += l['qtd']
         for n in asep.values():
             n['pdvs'].sort(key=PDVS_TODOS.index)
+            n['linhas'] = _linhas_por_categoria(db, [{'nome': k, 'ped': n['ped'], 'qtd': sum(x['q'].values()), **x}
+                                                     for k, x in n['itens'].items()])
         asep = dict(sorted(asep.items()))
         aba = request.args.get('aba') or ('asep' if asep else 'reservado' if reservas else 'espera')
         if aba not in ENV_STATUS and aba not in ('reservado', 'asep', 'fluxo'):
@@ -2329,6 +2343,7 @@ def register(app, get_db, cafe_insumos=None):
             return redirect(url_for('oc_envio', eid=int(env[0].split('#')[1]), imprimir=1 if f.get('imprimir') else None)
                             if env else url_for('oc_por_pdv', pdv=pdv))
         dados = _por_pdv(db)
+        dados[pdv] = {k: _linhas_por_categoria(db, v) for k, v in dados[pdv].items()}
         db.close()
         cont = {d: len(v['reservado']) + len(v['planejado']) + len(v['caminho']) for d, v in dados.items()}
         return render_template('oc_por_pdv.html', pdv=pdv, d=dados[pdv], pdvs=PDVS_TODOS, cont=cont, TIPOS=TIPOS)

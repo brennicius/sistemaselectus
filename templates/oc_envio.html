@@ -3,6 +3,7 @@
 {% macro fmt(v) %}{{ ('%g'|format(v or 0)).replace('.', ',') }}{% endmacro %}
 {% macro dt(v) %}{% if v %}{{ v[8:10] }}/{{ v[5:7] }}/{{ v[0:4] }} {{ v[11:16] }}{% endif %}{% endmacro %}
 {% import '_oc_fluxo.html' as fx with context %}
+{% import '_oc_cat.html' as cat %}
 {% block content %}
 <style>
 @media print {
@@ -43,7 +44,7 @@
   <thead class="table-dark"><tr><th>Produto</th><th>Nota</th><th class="text-end">Montado</th>
     <th class="text-center" style="width:9rem">Conferido</th><th class="no-print">Se faltou</th></tr></thead>
   <tbody>
-  {% for l in ls %}
+  {% for l in ls %}{{ cat.faixa(ls, l, loop.index0, 6) }}
     <tr data-qtd="{{ l.qtd }}">
       <td class="fw-semibold">{{ l.nome }} <span class="small text-muted fw-normal">{{ l.unidade or '' }}</span></td>
       <td class="small">#{{ l.pedido_id }} {{ l.fornecedor }}</td>
@@ -87,7 +88,7 @@ document.querySelectorAll('#folha .conf').forEach(i => i.addEventListener('input
   i.classList.toggle('is-invalid', c !== null && c > q + 0.005);
 }));
 function confirmar() {
-  const trs = [...document.querySelectorAll('#folha tbody tr')];
+  const trs = [...document.querySelectorAll('#folha tbody tr[data-qtd]')];
   if (trs.some(tr => tr.querySelector('.conf').classList.contains('is-invalid'))) { alert('Conferido não pode ser mais do que o montado.'); return false; }
   if (trs.some(tr => tr.classList.contains('faltou') && !tr.querySelector('input[type=radio]:checked'))) {
     alert('Para o que faltou, escolha "Mandar depois" ou "Devolver para a Central".'); return false; }
@@ -110,7 +111,7 @@ function cancelar(f) {
   <thead class="table-dark"><tr><th>Produto</th><th>Nota</th><th class="text-end">Montado</th><th class="text-end">Conferido</th>
     <th>Falta</th><th class="no-print"></th></tr></thead>
   <tbody>
-  {% for l in ls %}
+  {% for l in ls %}{{ cat.faixa(ls, l, loop.index0, 6) }}
     {% set pend = l.falta_acao == 'depois' and not l.resolvido_em %}
     <tr class="{{ 'faltou' if pend }}">
       <td class="fw-semibold">{{ l.nome }} <span class="small text-muted fw-normal">{{ l.unidade or '' }}</span></td>
