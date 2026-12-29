@@ -754,7 +754,7 @@ def insumo_editar(id):
         unit_ant = (preco_antigo or 0) / fator_antigo
         unit_novo = (preco or 0) / (fator or 1)
         if round(unit_ant, 6) != round(unit_novo, 6):
-            db.execute('INSERT INTO historico_precos (insumo_id, preco_anterior, preco_novo) VALUES (?,?,?)',
+            db.execute("INSERT INTO historico_precos (insumo_id, preco_anterior, preco_novo, data_registro) VALUES (?,?,?,datetime('now','localtime'))",
                        (id, unit_ant, unit_novo))
             _recalcular_historico_fichas(db, id)
         db.commit(); db.close()
@@ -813,7 +813,7 @@ def insumo_fornecedor_principal(id, fid):
         db.execute('UPDATE insumos SET fornecedor=?, preco_compra=? WHERE id=?', (novo['fornecedor'], novo['preco'], id))
         if ins['preco_compra'] != novo['preco']:
             fator = ins['fator_conversao'] or 1
-            db.execute('INSERT INTO historico_precos (insumo_id, preco_anterior, preco_novo) VALUES (?,?,?)',
+            db.execute("INSERT INTO historico_precos (insumo_id, preco_anterior, preco_novo, data_registro) VALUES (?,?,?,datetime('now','localtime'))",
                        (id, (ins['preco_compra'] or 0) / fator, novo['preco'] / fator))
             _recalcular_historico_fichas(db, id)
         db.commit()
@@ -839,7 +839,7 @@ def insumo_preco(id):
     db.execute('UPDATE insumos SET preco_compra=? WHERE id=?', (p, id))
     if antigo and antigo['preco_compra'] != p:
         fator = antigo['fator_conversao'] or 1
-        db.execute('INSERT INTO historico_precos (insumo_id, preco_anterior, preco_novo) VALUES (?,?,?)',
+        db.execute("INSERT INTO historico_precos (insumo_id, preco_anterior, preco_novo, data_registro) VALUES (?,?,?,datetime('now','localtime'))",
                    (id, (antigo['preco_compra'] or 0) / fator, (p or 0) / fator))
         _recalcular_historico_fichas(db, id)
     db.commit(); db.close()
@@ -6847,6 +6847,12 @@ import sugestao_compras as _sg
 _sg.register(app, get_db)
 import consumo_interno as _ci
 _ci.register(app, get_db)
+
+if DB_PERSISTENTE:      # só o banco online tinha a hora adiantada
+    import corrige_hora
+    _dbh = get_db()
+    print(f'[HORA] registros corrigidos: {corrige_hora.corrigir(_dbh, _backup_db)}', flush=True)
+    _dbh.close()
 
 
 if __name__ == '__main__':
